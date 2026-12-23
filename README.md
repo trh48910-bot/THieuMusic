@@ -12,8 +12,9 @@ HieuMusic is an Android offline music player with a Rust audio engine and Discor
 - Application ID: `1585383852019552390`
 - SDK AAR: `android/app/libs/discord_partner_sdk.aar`
 - Rich Presence sends track title, artist, Listening state and elapsed-time timestamp.
-- Discord must be installed, signed in and able to connect. The SDK may require application-side setup/authorization in Discord Developer Portal. Add redirect URI `discord-1585383852019552390:/authorize/callback` if the SDK authorization flow is enabled for this app.
-- Local album-art files cannot be sent as Discord image URLs. To show a user-selected cover in Discord, it must be uploaded/hosted at a public HTTPS URL or configured as a Developer Portal asset. The player can still use its local cover in Android UI/MediaSession.
+- Presence uses the unauthenticated RPC transport (Social SDK 1.10+ on Android): no OAuth, no `Connect()`. The Discord app must be installed and signed in, with activity sharing enabled.
+- The storage dialog shows the last Discord result.
+- Per-track cover art is shown in the app, notification and MediaSession. Discord cannot display local image files.
 
 ## Build from a phone
 1. Create an empty GitHub repository.

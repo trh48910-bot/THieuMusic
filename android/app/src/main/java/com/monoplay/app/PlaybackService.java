@@ -66,10 +66,16 @@ public class PlaybackService extends Service {
     private boolean noisyRegistered = false;
     private boolean resumeOnFocusGain = false;
     private final android.os.Handler discordHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private int discordTicks = 0;
     private final Runnable discordTicker = new Runnable() {
         @Override public void run() {
-            syncDiscordPresence();
-            if (serviceRunning) discordHandler.postDelayed(this, 1000L);
+            try {
+                DiscordBridge.nativeRunCallbacks();
+            } catch (Throwable ignored) {
+                return;
+            }
+            if (discordTicks++ % 4 == 0) syncDiscordPresence();
+            if (serviceRunning) discordHandler.postDelayed(this, 250L);
         }
     };
 
@@ -77,10 +83,9 @@ public class PlaybackService extends Service {
         try {
             Models.Snapshot snap = Models.Snapshot.parse(NativeBridge.nativeGetSnapshotJson());
             DiscordBridge.nativeUpdate(
-                    snap.currentTitle,
-                    snap.currentArtist,
+                    snap.currentTitle.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    snap.currentArtist.getBytes(java.nio.charset.StandardCharsets.UTF_8),
                     snap.positionMs,
-                    snap.durationMs,
                     snap.isPlaying,
                     snap.isPaused
             );
@@ -242,8 +247,8 @@ public class PlaybackService extends Service {
                     ).show());
                 } else {
                     acquireWakeLock();
-                    ensureForegroundAndNotify();
                 }
+                ensureForegroundAndNotify();
             }
         } else if (ACTION_TOGGLE.equals(action)) {
             boolean nowPlaying = NativeBridge.nativeTogglePlayPause();
@@ -303,7 +308,8 @@ public class PlaybackService extends Service {
     public void updateNotificationAndSession() {
         Models.Snapshot snap = Models.Snapshot.parse(NativeBridge.nativeGetSnapshotJson());
         updateMediaSession(snap);
-        syncDiscordPresence();
+        // Also reached from the audio thread; the SDK is main-thread only here.
+        discordHandler.post(this::syncDiscordPresence);
         if (notifManager != null && (snap.isPlaying || snap.isPaused || !snap.currentTrackId.isEmpty())) {
             notifManager.notify(NOTIF_ID, buildNotification(snap));
         }
@@ -322,7 +328,7 @@ public class PlaybackService extends Service {
                 .putString(MediaMetadata.METADATA_KEY_ALBUM, snap.activePlaylistName)
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, snap.durationMs);
         if (monoArt != null) {
-            meta.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, monoArt);
+            meta.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artworkFor(snap));
         }
         mediaSession.setMetadata(meta.build());
 
@@ -341,6 +347,11 @@ public class PlaybackService extends Service {
                 .setState(state, snap.positionMs, snap.isPlaying ? 1.0f : 0f)
                 .build();
         mediaSession.setPlaybackState(pbState);
+    }
+
+    private Bitmap artworkFor(Models.Snapshot snap) {
+        Bitmap cover = Covers.load(this, snap.currentCoverFile, 512);
+        return cover != null ? cover : monoArt;
     }
 
     private Notification buildNotification(Models.Snapshot snap) {
@@ -367,7 +378,7 @@ public class PlaybackService extends Service {
 
         Notification.Builder b = new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notif_note)
-                .setLargeIcon(monoArt)
+                .setLargeIcon(artworkFor(snap))
                 .setContentTitle(title)
                 .setContentText(subtitle)
                 .setContentIntent(contentPi)
@@ -561,7 +572,7 @@ public class PlaybackService extends Service {
     @Override
     public void onDestroy() {
         serviceRunning = false;
-        discordHandler.removeCallbacks(discordTicker);
+        discordHandler.removeCallbacksAndMessages(null);
         try { DiscordBridge.nativeStop(); } catch (Throwable ignored) {}
         if (audioThread != null) {
             audioThread.interrupt();

@@ -21,13 +21,16 @@ public final class Models {
         public final String artist;
         public final long durationMs;
         public final long sizeBytes;
+        public final String coverFile;
 
-        public TrackItem(String id, String title, String artist, long durationMs, long sizeBytes) {
+        public TrackItem(String id, String title, String artist, long durationMs, long sizeBytes,
+                         String coverFile) {
             this.id = id;
             this.title = title;
             this.artist = artist;
             this.durationMs = durationMs;
             this.sizeBytes = sizeBytes;
+            this.coverFile = coverFile;
         }
 
         public static List<TrackItem> parseList(String json) {
@@ -43,7 +46,8 @@ public final class Models {
                             o.optString("title", "Không rõ tên"),
                             o.optString("artist", "MP3 nội bộ"),
                             o.optLong("duration_ms", 0L),
-                            o.optLong("size_bytes", 0L)
+                            o.optLong("size_bytes", 0L),
+                            o.optString("cover_file", "")
                     ));
                 }
             } catch (Exception ignored) {
@@ -74,6 +78,7 @@ public final class Models {
         public String currentTrackId = "";
         public String currentTitle = "";
         public String currentArtist = "";
+        public String currentCoverFile = "";
         public int currentIndex = -1;
         public int queueLen = 0;
         public long positionMs = 0;
@@ -95,6 +100,7 @@ public final class Models {
                 s.currentTrackId = o.isNull("current_track_id") ? "" : o.optString("current_track_id", "");
                 s.currentTitle = o.optString("current_title", "");
                 s.currentArtist = o.optString("current_artist", "");
+                s.currentCoverFile = o.optString("current_cover_file", "");
                 s.currentIndex = o.optInt("current_index", -1);
                 s.queueLen = o.optInt("queue_len", 0);
                 s.positionMs = o.optLong("position_ms", 0L);

@@ -248,6 +248,9 @@ impl AppEngine {
             current_artist: current_track
                 .map(|t| t.artist.clone())
                 .unwrap_or_default(),
+            current_cover_file: current_track
+                .map(|t| t.cover_file.clone())
+                .unwrap_or_default(),
             current_index: self.playback.current_index.map(|i| i as i32).unwrap_or(-1),
             queue_len: self.playback.queue.len(),
             position_ms,
@@ -456,6 +459,38 @@ pub extern "system" fn Java_com_monoplay_app_NativeBridge_nativeDeleteTrack(
             e.stop();
         }
         e.refresh_active_queue_keep_current();
+        Ok(ok_json())
+    })
+    .unwrap_or_else(|e| err_json(&e));
+    to_jstring(&env, out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_monoplay_app_NativeBridge_nativeSetTrackCover(
+    mut env: JNIEnv,
+    _class: JClass,
+    track_id: JString,
+    source_path: JString,
+) -> jstring {
+    let tid = jstr_to_string(&mut env, &track_id);
+    let source = PathBuf::from(jstr_to_string(&mut env, &source_path));
+    let out = with_engine(|e| {
+        e.store.set_track_cover(&tid, &source)?;
+        Ok(ok_json())
+    })
+    .unwrap_or_else(|e| err_json(&e));
+    to_jstring(&env, out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_monoplay_app_NativeBridge_nativeRemoveTrackCover(
+    mut env: JNIEnv,
+    _class: JClass,
+    track_id: JString,
+) -> jstring {
+    let tid = jstr_to_string(&mut env, &track_id);
+    let out = with_engine(|e| {
+        e.store.remove_track_cover(&tid)?;
         Ok(ok_json())
     })
     .unwrap_or_else(|e| err_json(&e));

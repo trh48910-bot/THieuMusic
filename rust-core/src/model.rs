@@ -60,6 +60,10 @@ pub struct Track {
     pub duration_ms: u64,
     pub size_bytes: u64,
     pub added_at_ms: u64,
+    /// Relative filename inside `<files_dir>/covers/`, empty when unset.
+    /// Defaulted so libraries written before covers existed still load.
+    #[serde(default)]
+    pub cover_file: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,6 +106,7 @@ pub struct PlayerSnapshot {
     pub current_track_id: Option<String>,
     pub current_title: String,
     pub current_artist: String,
+    pub current_cover_file: String,
     pub current_index: i32,
     pub queue_len: usize,
     pub position_ms: u64,

@@ -8,6 +8,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
@@ -31,6 +32,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.PopupMenu;
@@ -54,6 +56,12 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity implements TrackAdapter.Listener {
     private static final int REQ_PICK_MP3 = 2001;
     private static final int REQ_NOTIF_PERM = 2002;
+    private static final int REQ_PICK_COVER = 2003;
+    private static final String STATE_COVER_TRACK = "cover_track_id";
+
+    private String pendingCoverTrackId;
+    private ImageView miniCover;
+    private ImageView fullCover;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private ExecutorService ioPool = Executors.newSingleThreadExecutor();
@@ -98,12 +106,21 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         com.discord.socialsdk.DiscordSocialSdkInit.setEngineActivity(this);
+        if (savedInstanceState != null) {
+            pendingCoverTrackId = savedInstanceState.getString(STATE_COVER_TRACK);
+        }
         NativeBridge.nativeInit(getFilesDir().getAbsolutePath());
 
         buildUi();
         requestNotifPermissionIfNeeded();
         reloadLibrary(true);
         refreshSnapshotUI();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putString(STATE_COVER_TRACK, pendingCoverTrackId);
     }
 
     @Override
@@ -187,7 +204,7 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         brand.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView appTitle = new TextView(this);
-        appTitle.setText("MONOPLAY");
+        appTitle.setText("HIEUMUSIC");
         appTitle.setTextColor(Color.WHITE);
         appTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         appTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -353,6 +370,15 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         nextBtn.setImageResource(R.drawable.ic_next);
         nextBtn.setOnClickListener(v -> sendServiceAction(PlaybackService.ACTION_NEXT));
 
+        miniCover = new ImageView(this);
+        LinearLayout.LayoutParams mcLp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        mcLp.rightMargin = dp(10);
+        miniCover.setLayoutParams(mcLp);
+        miniCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        miniCover.setVisibility(View.GONE);
+        miniCover.setOnClickListener(v -> showFullPlayerDialog());
+
+        dockRow.addView(miniCover);
         dockRow.addView(infoTap);
         dockRow.addView(miniRepeatBtn);
         dockRow.addView(prevBtn);
@@ -478,6 +504,7 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
 
         miniPlayBtn.setImageResource(latestSnap.isPlaying ? R.drawable.ic_pause_dark : R.drawable.ic_play_dark);
         updateRepeatVisuals(latestSnap.repeatMode);
+        showCover(miniCover, latestSnap.currentCoverFile, 40);
 
         if (latestSnap.durationMs > 0) {
             int p = (int) Math.min(1000, (latestSnap.positionMs * 1000L) / latestSnap.durationMs);
@@ -488,6 +515,7 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
 
         // Update expanded player sheet if open
         if (playerDialog != null && playerDialog.isShowing()) {
+            showCover(fullCover, latestSnap.currentCoverFile, 240);
             fullTitle.setText(latestSnap.currentTitle.isEmpty() ? "Chưa phát nhạc" : latestSnap.currentTitle);
             String qInfo = (latestSnap.currentIndex >= 0 && latestSnap.queueLen > 0)
                     ? "Bài " + (latestSnap.currentIndex + 1) + "/" + latestSnap.queueLen + " • "
@@ -526,7 +554,9 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
     private void sendServiceAction(String action) {
         Intent i = new Intent(this, PlaybackService.class);
         i.setAction(action);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (PlaybackService.ACTION_REFRESH_NOTIF.equals(action)) {
+            startService(i);
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(i);
         } else {
             startService(i);
@@ -558,6 +588,9 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
             menu.getMenu().add(0, 4, 3, "Gỡ khỏi playlist này");
         }
         menu.getMenu().add(0, 5, 4, "Xóa vĩnh viễn (.mp3)");
+        boolean hasCover = !track.coverFile.isEmpty();
+        menu.getMenu().add(0, 6, 2, hasCover ? "Đổi ảnh bìa" : "Thêm ảnh bìa");
+        if (hasCover) menu.getMenu().add(0, 7, 2, "Gỡ ảnh bìa");
 
         menu.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
@@ -578,11 +611,84 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
                 case 5:
                     confirmDeleteTrack(track);
                     return true;
+                case 6:
+                    launchCoverPicker(track.id);
+                    return true;
+                case 7:
+                    removeCover(track.id);
+                    return true;
                 default:
                     return false;
             }
         });
         menu.show();
+    }
+
+    @Override
+    public void onTrackCover(Models.TrackItem track) {
+        launchCoverPicker(track.id);
+    }
+
+    private void showCover(ImageView view, String coverFile, int sizeDp) {
+        Bitmap art = Covers.load(this, coverFile, dp(sizeDp));
+        view.setImageBitmap(art);
+        view.setVisibility(art != null ? View.VISIBLE : View.GONE);
+    }
+
+    private void launchCoverPicker(String trackId) {
+        pendingCoverTrackId = trackId;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/*");
+        try {
+            startActivityForResult(intent, REQ_PICK_COVER);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "Không tìm thấy trình chọn ảnh trên máy", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void importCover(Uri uri) {
+        final String trackId = pendingCoverTrackId;
+        pendingCoverTrackId = null;
+        if (trackId == null) return;
+        ensureIoPool();
+        ioPool.execute(() -> {
+            String error = null;
+            File tmp = null;
+            try {
+                tmp = Covers.importToTemp(this, uri);
+                JSONObject o = new JSONObject(
+                        NativeBridge.nativeSetTrackCover(trackId, tmp.getAbsolutePath()));
+                if (!o.optBoolean("ok", false)) error = o.optString("error", "Lỗi lưu ảnh bìa");
+            } catch (Throwable t) {
+                error = t.getMessage() != null ? t.getMessage() : "Lỗi đọc ảnh";
+            } finally {
+                // Already renamed into covers/ on success.
+                if (tmp != null && tmp.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    tmp.delete();
+                }
+            }
+            final String err = error;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (err != null) Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+                onCoverChanged();
+            });
+        });
+    }
+
+    private void removeCover(String trackId) {
+        NativeBridge.nativeRemoveTrackCover(trackId);
+        onCoverChanged();
+    }
+
+    private void onCoverChanged() {
+        reloadLibrary(false);
+        refreshSnapshotUI();
+        if (!latestSnap.currentTrackId.isEmpty()) {
+            sendServiceAction(PlaybackService.ACTION_REFRESH_NOTIF);
+        }
     }
 
     private void launchMp3Picker() {
@@ -602,6 +708,12 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_COVER) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                importCover(data.getData());
+            }
+            return;
+        }
         if (requestCode != REQ_PICK_MP3 || resultCode != RESULT_OK || data == null) return;
 
         final List<Uri> uris = new ArrayList<>();
@@ -869,14 +981,42 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
             if (latestSnap.currentTrackId.isEmpty()) return;
             Models.TrackItem tmp = new Models.TrackItem(
                     latestSnap.currentTrackId, latestSnap.currentTitle,
-                    latestSnap.currentArtist, latestSnap.durationMs, 0);
+                    latestSnap.currentArtist, latestSnap.durationMs, 0,
+                    latestSnap.currentCoverFile);
             showRenameTrackDialog(tmp);
         });
 
         View spacer = new View(this);
         spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
         top.addView(closeBtn);
+        TextView coverQuick = new TextView(this);
+        coverQuick.setText("ẢNH BÌA");
+        coverQuick.setTextColor(Color.WHITE);
+        coverQuick.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        coverQuick.setPadding(dp(12), dp(6), dp(12), dp(6));
+        coverQuick.setBackground(box(Color.BLACK, Color.parseColor("#444444"), 16, 1));
+        LinearLayout.LayoutParams cqLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cqLp.rightMargin = dp(8);
+        coverQuick.setLayoutParams(cqLp);
+        coverQuick.setOnClickListener(v -> {
+            final String trackId = latestSnap.currentTrackId;
+            if (trackId.isEmpty()) return;
+            if (latestSnap.currentCoverFile.isEmpty()) {
+                launchCoverPicker(trackId);
+                return;
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("Ảnh bìa")
+                    .setItems(new String[]{"Đổi ảnh bìa", "Gỡ ảnh bìa"}, (d, which) -> {
+                        if (which == 0) launchCoverPicker(trackId);
+                        else removeCover(trackId);
+                    })
+                    .show();
+        });
+
         top.addView(spacer);
+        top.addView(coverQuick);
         top.addView(renameQuick);
         root.addView(top);
 
@@ -905,6 +1045,11 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         artWrap.addView(midRing);
         artWrap.addView(innerDot);
         artWrap.addView(hole);
+        fullCover = new ImageView(this);
+        fullCover.setLayoutParams(new FrameLayout.LayoutParams(dp(240), dp(240), Gravity.CENTER));
+        fullCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        fullCover.setVisibility(View.GONE);
+        artWrap.addView(fullCover);
         root.addView(artWrap);
 
         fullTitle = new TextView(this);
@@ -1051,7 +1196,15 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         long pssKb = mi.getTotalPss();
         long javaUsedBytes = Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
 
-        String msg = "• RAM tiến trình (PSS): " + String.format(Locale.US, "%.1f MB", pssKb / 1024.0) + "\n"
+        String discord;
+        try {
+            discord = DiscordBridge.nativeStatus();
+        } catch (Throwable t) {
+            discord = "không tải được SDK";
+        }
+
+        String msg = "• Discord: " + discord + "\n"
+                + "• RAM tiến trình (PSS): " + String.format(Locale.US, "%.1f MB", pssKb / 1024.0) + "\n"
                 + "• Heap Java/UI: " + Models.formatBytes(javaUsedBytes) + "\n"
                 + "• Buffer giải mã Rust: " + Models.formatBytes(decBuf) + "\n"
                 + "• AudioTrack buffer: 8.0 KB (tái sử dụng)\n\n"

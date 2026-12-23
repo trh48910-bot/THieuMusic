@@ -1,8 +1,8 @@
 package com.monoplay.app;
 
 /**
- * Small JNI adapter for Discord Social SDK. The playback engine and metadata remain in Rust;
- * PlaybackService forwards the Rust snapshot to this native SDK adapter.
+ * Small JNI adapter for Discord Social SDK. All methods must be called on the main thread.
+ * Strings cross as standard UTF-8 bytes because JNI's modified UTF-8 breaks emoji.
  */
 public final class DiscordBridge {
     static {
@@ -13,12 +13,13 @@ public final class DiscordBridge {
 
     public static native void nativeStart();
     public static native void nativeUpdate(
-            String title,
-            String artist,
+            byte[] title,
+            byte[] artist,
             long positionMs,
-            long durationMs,
             boolean playing,
             boolean paused
     );
+    public static native void nativeRunCallbacks();
+    public static native String nativeStatus();
     public static native void nativeStop();
 }

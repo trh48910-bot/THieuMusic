@@ -26,6 +26,10 @@ public final class NativeBridge {
 
     public static native String nativeDeleteTrack(String trackId);
 
+    public static native String nativeSetTrackCover(String trackId, String sourcePath);
+
+    public static native String nativeRemoveTrackCover(String trackId);
+
     public static native String nativeCreatePlaylist(String name);
 
     public static native String nativeRenamePlaylist(String playlistId, String newName);

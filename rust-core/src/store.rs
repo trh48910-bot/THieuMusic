@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 pub struct LibraryStore {
     base_dir: PathBuf,
     tracks_dir: PathBuf,
+    covers_dir: PathBuf,
     db_path: PathBuf,
     pub data: LibraryData,
 }
@@ -18,6 +19,10 @@ impl LibraryStore {
         let tracks_dir = base_dir.join("tracks");
         fs::create_dir_all(&tracks_dir)
             .map_err(|e| format!("Không tạo được thư mục lưu nhạc: {e}"))?;
+
+        let covers_dir = base_dir.join("covers");
+        fs::create_dir_all(&covers_dir)
+            .map_err(|e| format!("Không tạo được thư mục ảnh bìa: {e}"))?;
 
         let db_path = base_dir.join("library.json");
         let data = if db_path.exists() {
@@ -32,6 +37,7 @@ impl LibraryStore {
         let mut store = Self {
             base_dir: base_dir.to_path_buf(),
             tracks_dir,
+            covers_dir,
             db_path,
             data,
         };
@@ -109,6 +115,7 @@ impl LibraryStore {
             duration_ms: meta.duration_ms,
             size_bytes,
             added_at_ms: now_ms(),
+            cover_file: String::new(),
         };
         self.data.tracks.push(track.clone());
 
@@ -160,7 +167,62 @@ impl LibraryStore {
 
         let path = self.track_path(&removed);
         let _ = fs::remove_file(path);
+        self.remove_cover_file(&removed.cover_file);
         self.save()
+    }
+
+    fn remove_cover_file(&self, cover_file: &str) {
+        if !cover_file.is_empty() {
+            let _ = fs::remove_file(self.covers_dir.join(cover_file));
+        }
+    }
+
+    /// Takes ownership of an already-encoded JPEG at `source`. The old cover is
+    /// deleted only after the new one is recorded on disk.
+    pub fn set_track_cover(&mut self, track_id: &str, source: &Path) -> Result<(), String> {
+        let idx = self
+            .data
+            .tracks
+            .iter()
+            .position(|t| t.id == track_id)
+            .ok_or_else(|| "Không tìm thấy bài hát".to_string())?;
+        if fs::metadata(source).map(|m| m.len()).unwrap_or(0) == 0 {
+            return Err("Ảnh bìa trống".to_string());
+        }
+        // A new name per change keeps image caches from serving the old picture.
+        let mut stamp = now_ms();
+        let mut name = format!("{track_id}_{stamp}.jpg");
+        while self.covers_dir.join(&name).exists() {
+            stamp += 1;
+            name = format!("{track_id}_{stamp}.jpg");
+        }
+        let dest = self.covers_dir.join(&name);
+        fs::rename(source, &dest).map_err(|e| format!("Lỗi lưu ảnh bìa: {e}"))?;
+
+        let old = std::mem::replace(&mut self.data.tracks[idx].cover_file, name);
+        if let Err(e) = self.save() {
+            self.data.tracks[idx].cover_file = old;
+            let _ = fs::remove_file(dest);
+            return Err(e);
+        }
+        self.remove_cover_file(&old);
+        Ok(())
+    }
+
+    pub fn remove_track_cover(&mut self, track_id: &str) -> Result<(), String> {
+        let idx = self
+            .data
+            .tracks
+            .iter()
+            .position(|t| t.id == track_id)
+            .ok_or_else(|| "Không tìm thấy bài hát".to_string())?;
+        let old = std::mem::take(&mut self.data.tracks[idx].cover_file);
+        if let Err(e) = self.save() {
+            self.data.tracks[idx].cover_file = old;
+            return Err(e);
+        }
+        self.remove_cover_file(&old);
+        Ok(())
     }
 
     pub fn create_playlist(&mut self, name: &str) -> Result<Playlist, String> {

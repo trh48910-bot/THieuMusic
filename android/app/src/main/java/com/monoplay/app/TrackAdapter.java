@@ -1,6 +1,7 @@
 package com.monoplay.app;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -11,6 +12,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -22,6 +24,7 @@ public class TrackAdapter extends BaseAdapter {
     public interface Listener {
         void onTrackClick(Models.TrackItem track, int position);
         void onTrackMenu(View anchor, Models.TrackItem track);
+        void onTrackCover(Models.TrackItem track);
     }
 
     private final Context ctx;
@@ -76,6 +79,7 @@ public class TrackAdapter extends BaseAdapter {
     private static final class Holder {
         LinearLayout root;
         TextView indexView;
+        ImageView coverView;
         TextView titleView;
         TextView metaView;
         ImageButton moreBtn;
@@ -129,12 +133,20 @@ public class TrackAdapter extends BaseAdapter {
             more.setBackgroundColor(Color.TRANSPARENT);
             more.setContentDescription("Tùy chọn bài hát");
 
+            ImageView cover = new ImageView(ctx);
+            LinearLayout.LayoutParams coverLp = new LinearLayout.LayoutParams(dp(44), dp(44));
+            coverLp.rightMargin = dp(10);
+            cover.setLayoutParams(coverLp);
+            cover.setContentDescription("Thêm hoặc đổi ảnh bìa");
+
             row.addView(idx);
+            row.addView(cover);
             row.addView(textCol);
             row.addView(more);
 
             h.root = row;
             h.indexView = idx;
+            h.coverView = cover;
             h.titleView = title;
             h.metaView = meta;
             h.moreBtn = more;
@@ -164,6 +176,19 @@ public class TrackAdapter extends BaseAdapter {
             h.titleView.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
         }
 
+        Bitmap art = Covers.load(ctx, item.coverFile, dp(44));
+        if (art != null) {
+            h.coverView.setBackground(null);
+            h.coverView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            h.coverView.setImageBitmap(art);
+        } else {
+            h.coverView.setBackgroundColor(Color.parseColor("#1C1C1C"));
+            h.coverView.setScaleType(ImageView.ScaleType.CENTER);
+            h.coverView.setImageResource(R.drawable.ic_plus_dark);
+            h.coverView.setColorFilter(Color.parseColor("#888888"));
+        }
+        if (art != null) h.coverView.clearColorFilter();
+        h.coverView.setOnClickListener(v -> listener.onTrackCover(item));
         h.titleView.setText(item.title);
         h.metaView.setText(item.artist
                 + "  •  " + Models.formatTime(item.durationMs)

@@ -3,12 +3,11 @@
 #include <jni.h>
 #include <android/log.h>
 
-#include <atomic>
 #include <chrono>
+#include <cstdint>
+#include <cstdlib>
 #include <memory>
-#include <mutex>
 #include <string>
-#include <thread>
 
 #include "discordpp.h"
 
@@ -17,118 +16,157 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
+// Every entry point runs on the Android main thread (PlaybackService's handler),
+// so the SDK is never touched concurrently and needs no extra native thread.
+//
+// Presence goes over the unauthenticated RPC transport to the installed Discord app
+// (Social SDK 1.10+ on Android). Calling Client::Connect() is deliberately absent.
 namespace {
 constexpr uint64_t kApplicationId = 1585383852019552390ULL;
-std::unique_ptr<discordpp::Client> g_client;
-std::thread g_callbackThread;
-std::atomic<bool> g_running{false};
-std::atomic<bool> g_ready{false};
-std::mutex g_mutex;
-std::string g_title, g_artist;
-uint64_t g_positionMs = 0, g_durationMs = 0;
-bool g_playing = false, g_paused = false;
+constexpr int64_t kMinPublishGapMs = 2000;
+constexpr int64_t kRetryMs = 10000;
+constexpr int64_t kRefreshMs = 30000;
+constexpr int64_t kSeekThresholdMs = 3000;
 
-void publishPresenceLocked() {
-    if (!g_client || !g_ready.load()) return;
-    if (g_title.empty() || (!g_playing && !g_paused)) {
+struct Presence {
+    std::string title;
+    std::string artist;
+    int64_t startMs = 0;
+    bool playing = false;
+    bool paused = false;
+};
+
+std::unique_ptr<discordpp::Client> g_client;
+Presence g_sent;
+bool g_hasSent = false;
+bool g_lastFailed = false;
+int64_t g_lastPublishMs = 0;
+std::string g_status = "not started";
+
+int64_t unixNowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+// Discord rejects details/state outside 2..128 characters. Cuts on a UTF-8 boundary.
+std::string fitField(std::string text) {
+    std::size_t chars = 0;
+    std::size_t i = 0;
+    while (i < text.size() && chars < 128) {
+        ++i;
+        while (i < text.size() && (static_cast<unsigned char>(text[i]) & 0xC0) == 0x80) ++i;
+        ++chars;
+    }
+    text.resize(i);
+    if (chars < 2) text += " ";
+    return text;
+}
+
+bool isActive(const Presence& p) {
+    return !p.title.empty() && (p.playing || p.paused);
+}
+
+bool needsPublish(const Presence& next, int64_t nowMs) {
+    if (!g_hasSent) return isActive(next);
+    const int64_t age = nowMs - g_lastPublishMs;
+    if (age < kMinPublishGapMs) return false;
+    if (isActive(next) != isActive(g_sent)) return true;
+    if (!isActive(next)) return false;
+    if (next.title != g_sent.title || next.artist != g_sent.artist ||
+        next.playing != g_sent.playing || next.paused != g_sent.paused) return true;
+    if (next.playing && std::llabs(next.startMs - g_sent.startMs) > kSeekThresholdMs) return true;
+    return age >= (g_lastFailed ? kRetryMs : kRefreshMs);
+}
+
+void publish(const Presence& p) {
+    if (!isActive(p)) {
         g_client->ClearRichPresence();
+        g_status = "cleared";
         return;
     }
 
     discordpp::Activity activity{};
     activity.SetType(discordpp::ActivityTypes::Listening);
-    activity.SetDetails(g_title);
-    std::string state = g_artist.empty() ? "HieuMusic" : ("by " + g_artist);
-    if (g_paused) state += " · Paused";
-    activity.SetState(state);
+    activity.SetDetails(fitField(p.title));
+    std::string state = p.artist.empty() ? "HieuMusic" : ("by " + p.artist);
+    if (p.paused) state = "Paused · " + state;
+    activity.SetState(fitField(state));
 
-    if (g_playing) {
-        const uint64_t now = static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::system_clock::now().time_since_epoch()).count());
+    if (p.playing) {
         discordpp::ActivityTimestamps timestamps{};
-        timestamps.SetStart(now >= g_positionMs ? now - g_positionMs : now);
+        timestamps.SetStart(static_cast<uint64_t>(p.startMs));
         activity.SetTimestamps(timestamps);
     }
-    g_client->UpdateRichPresence(std::move(activity),
-        [](discordpp::ClientResult result) {
-            if (!result.Successful()) {
-                LOGE("UpdateRichPresence failed: %s", result.Error().c_str());
-            }
-        });
+
+    g_client->UpdateRichPresence(std::move(activity), [](discordpp::ClientResult result) {
+        g_lastFailed = !result.Successful();
+        g_status = g_lastFailed ? result.Error() : "ok";
+        if (g_lastFailed) LOGE("UpdateRichPresence failed: %s", g_status.c_str());
+    });
 }
 
-void stopClient() {
-    g_running.store(false);
-    if (g_callbackThread.joinable()) g_callbackThread.join();
-    std::lock_guard<std::mutex> lock(g_mutex);
-    if (g_client) {
-        g_client->ClearRichPresence();
-        g_client->Disconnect();
-        g_client.reset();
-    }
-    g_ready.store(false);
+std::string fromUtf8(JNIEnv* env, jbyteArray bytes) {
+    if (!bytes) return {};
+    const jsize length = env->GetArrayLength(bytes);
+    std::string out(static_cast<std::size_t>(length), '\0');
+    env->GetByteArrayRegion(bytes, 0, length, reinterpret_cast<jbyte*>(out.data()));
+    return out;
 }
-}
+}  // namespace
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_monoplay_app_DiscordBridge_nativeStart(JNIEnv*, jclass) {
-    std::lock_guard<std::mutex> lock(g_mutex);
     if (g_client) return;
     try {
         g_client = std::make_unique<discordpp::Client>();
+        g_client->AddLogCallback(
+            [](std::string message, discordpp::LoggingSeverity) { LOGI("%s", message.c_str()); },
+            discordpp::LoggingSeverity::Info);
         g_client->SetApplicationId(kApplicationId);
-        g_client->SetStatusChangedCallback([](discordpp::Client::Status status,
-                                               discordpp::Client::Error error,
-                                               int32_t detail) {
-            LOGI("Discord status=%d error=%d detail=%d",
-                 static_cast<int>(status), static_cast<int>(error), detail);
-            if (status == discordpp::Client::Status::Ready) {
-                g_ready.store(true);
-                std::lock_guard<std::mutex> guard(g_mutex);
-                publishPresenceLocked();
-            } else {
-                g_ready.store(false);
-            }
-        });
-        g_client->Connect();
-        g_running.store(true);
-        g_callbackThread = std::thread([] {
-            while (g_running.load()) {
-                discordpp::RunCallbacks();
-                std::this_thread::sleep_for(std::chrono::milliseconds(16));
-            }
-        });
-        LOGI("Discord SDK connect requested");
+        g_hasSent = false;
+        g_status = "waiting for a track";
     } catch (...) {
         LOGE("Discord SDK initialization threw an exception");
+        g_status = "SDK init failed";
         g_client.reset();
     }
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_monoplay_app_DiscordBridge_nativeUpdate(JNIEnv* env, jclass,
-        jstring title, jstring artist, jlong positionMs, jlong durationMs,
+        jbyteArray title, jbyteArray artist, jlong positionMs,
         jboolean playing, jboolean paused) {
-    auto toString = [env](jstring value) -> std::string {
-        if (!value) return {};
-        const char* chars = env->GetStringUTFChars(value, nullptr);
-        if (!chars) return {};
-        std::string result(chars);
-        env->ReleaseStringUTFChars(value, chars);
-        return result;
-    };
-    std::lock_guard<std::mutex> lock(g_mutex);
-    g_title = toString(title);
-    g_artist = toString(artist);
-    g_positionMs = positionMs > 0 ? static_cast<uint64_t>(positionMs) : 0;
-    g_durationMs = durationMs > 0 ? static_cast<uint64_t>(durationMs) : 0;
-    g_playing = playing == JNI_TRUE;
-    g_paused = paused == JNI_TRUE;
-    publishPresenceLocked();
+    if (!g_client) return;
+    const int64_t now = unixNowMs();
+    Presence next;
+    next.title = fromUtf8(env, title);
+    next.artist = fromUtf8(env, artist);
+    next.startMs = now - (positionMs > 0 ? static_cast<int64_t>(positionMs) : 0);
+    next.playing = playing == JNI_TRUE;
+    next.paused = paused == JNI_TRUE;
+    if (!needsPublish(next, now)) return;
+    publish(next);
+    g_sent = next;
+    g_hasSent = true;
+    g_lastPublishMs = now;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_monoplay_app_DiscordBridge_nativeRunCallbacks(JNIEnv*, jclass) {
+    if (g_client) discordpp::RunCallbacks();
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_monoplay_app_DiscordBridge_nativeStatus(JNIEnv* env, jclass) {
+    return env->NewStringUTF(g_status.c_str());
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_monoplay_app_DiscordBridge_nativeStop(JNIEnv*, jclass) {
-    stopClient();
+    if (!g_client) return;
+    g_client->ClearRichPresence();
+    discordpp::RunCallbacks();
+    g_client.reset();
+    g_hasSent = false;
+    g_status = "not started";
 }
