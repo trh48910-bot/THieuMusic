@@ -647,7 +647,7 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         boolean shared = !DiscordCover.isShared(this, coverFile);
         DiscordCover.setShared(this, coverFile, shared);
         Toast.makeText(this, shared
-                ? "Ảnh này sẽ được tải lên link công khai tạm thời (24 giờ)"
+                ? "Ảnh này sẽ được tải lên link công khai tạm thời (3 giờ)"
                 : "Ảnh này chỉ còn lưu trong máy", Toast.LENGTH_LONG).show();
         if (!latestSnap.currentTrackId.isEmpty()) {
             sendServiceAction(PlaybackService.ACTION_REFRESH_NOTIF);

@@ -112,6 +112,7 @@ void publish(const Presence& p) {
     activity.SetType(discordpp::ActivityTypes::Listening);
     activity.SetName("HieuMusic");
     activity.SetDetails(fitField(p.title));
+    activity.SetState("Made By THieu");
 
     if (!p.imageUrl.empty()) {
         discordpp::ActivityAssets assets{};
