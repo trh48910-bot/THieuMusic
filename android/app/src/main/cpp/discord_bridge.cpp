@@ -1,15 +1,19 @@
+#define DISCORDPP_IMPLEMENTATION
+
 #include <jni.h>
 #include <android/log.h>
+
 #include <atomic>
 #include <chrono>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
+
 #include "discordpp.h"
 
-#define DISCORDPP_IMPLEMENTATION
 #define LOG_TAG "HieuMusicDiscord"
+
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
