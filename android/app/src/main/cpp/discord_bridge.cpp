@@ -6,7 +6,9 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <deque>
 #include <memory>
+#include <mutex>
 #include <string>
 
 #include "discordpp.h"
@@ -42,6 +44,27 @@ bool g_hasSent = false;
 bool g_lastFailed = false;
 int64_t g_lastPublishMs = 0;
 std::string g_status = "not started";
+int g_sendCount = 0;
+int g_replyCount = 0;
+
+// Last SDK log lines, shown in the app so failures can be read without adb.
+std::mutex g_logMutex;
+std::deque<std::string> g_log;
+
+void remember(const std::string& line) {
+    std::lock_guard<std::mutex> lock(g_logMutex);
+    g_log.push_back(line.substr(0, 200));
+    while (g_log.size() > 12) g_log.pop_front();
+}
+
+// NewStringUTF needs modified UTF-8; keep the report to printable ASCII.
+std::string ascii(std::string text) {
+    for (char& c : text) {
+        const auto u = static_cast<unsigned char>(c);
+        if (u != '\n' && (u < 0x20 || u > 0x7E)) c = '?';
+    }
+    return text;
+}
 
 int64_t unixNowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -98,7 +121,10 @@ void publish(const Presence& p) {
         activity.SetTimestamps(timestamps);
     }
 
+    ++g_sendCount;
+    g_status = "sent, no reply yet";
     g_client->UpdateRichPresence(std::move(activity), [](discordpp::ClientResult result) {
+        ++g_replyCount;
         g_lastFailed = !result.Successful();
         g_status = g_lastFailed ? result.Error() : "ok";
         if (g_lastFailed) LOGE("UpdateRichPresence failed: %s", g_status.c_str());
@@ -120,8 +146,11 @@ Java_com_monoplay_app_DiscordBridge_nativeStart(JNIEnv*, jclass) {
     try {
         g_client = std::make_unique<discordpp::Client>();
         g_client->AddLogCallback(
-            [](std::string message, discordpp::LoggingSeverity) { LOGI("%s", message.c_str()); },
-            discordpp::LoggingSeverity::Info);
+            [](std::string message, discordpp::LoggingSeverity) {
+                LOGI("%s", message.c_str());
+                remember(message);
+            },
+            discordpp::LoggingSeverity::Verbose);
         g_client->SetApplicationId(kApplicationId);
         g_hasSent = false;
         g_status = "waiting for a track";
@@ -158,7 +187,13 @@ Java_com_monoplay_app_DiscordBridge_nativeRunCallbacks(JNIEnv*, jclass) {
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_monoplay_app_DiscordBridge_nativeStatus(JNIEnv* env, jclass) {
-    return env->NewStringUTF(g_status.c_str());
+    std::string report = g_status + "\nsent=" + std::to_string(g_sendCount) +
+                         " replies=" + std::to_string(g_replyCount);
+    {
+        std::lock_guard<std::mutex> lock(g_logMutex);
+        for (const auto& line : g_log) report += "\n> " + line;
+    }
+    return env->NewStringUTF(ascii(report).c_str());
 }
 
 extern "C" JNIEXPORT void JNICALL
