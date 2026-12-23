@@ -56,6 +56,8 @@ public class PlaybackService extends Service {
     private Thread audioThread;
     private AudioTrack audioTrack;
     private int currentSampleRate = 0;
+    /** Audio still queued ahead of the speaker while the blocking stream is kept full. */
+    private volatile long outputLatencyMs = 0;
 
     private MediaSession mediaSession;
     private NotificationManager notifManager;
@@ -84,10 +86,11 @@ public class PlaybackService extends Service {
             Models.Snapshot snap = Models.Snapshot.parse(NativeBridge.nativeGetSnapshotJson());
             DiscordBridge.nativeUpdate(
                     snap.currentTitle.getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                    snap.currentArtist.getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                    snap.positionMs,
-                    snap.isPlaying,
-                    snap.isPaused
+                    (snap.isPlaying ? DiscordCover.urlFor(this, snap.currentCoverFile) : "")
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    Math.max(0L, snap.positionMs - outputLatencyMs),
+                    snap.durationMs,
+                    snap.isPlaying
             );
         } catch (Throwable ignored) {
             // Presence must never interrupt audio playback.
@@ -492,6 +495,7 @@ public class PlaybackService extends Service {
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build();
         currentSampleRate = sampleRate;
+        outputLatencyMs = audioTrack.getBufferSizeInFrames() * 1000L / sampleRate;
     }
 
     private void releaseAudioTrack() {

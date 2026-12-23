@@ -14,10 +14,10 @@ public final class DiscordBridge {
     public static native void nativeStart();
     public static native void nativeUpdate(
             byte[] title,
-            byte[] artist,
+            byte[] imageUrl,
             long positionMs,
-            boolean playing,
-            boolean paused
+            long durationMs,
+            boolean playing
     );
     public static native void nativeRunCallbacks();
     public static native String nativeStatus();

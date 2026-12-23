@@ -80,6 +80,10 @@ pub fn probe_mp3_meta(path: &Path, size_bytes: u64) -> TrackProbeMeta {
         }
     }
 
+    if let Some(ms) = scan_duration_ms(path) {
+        meta.duration_ms = ms;
+    }
+
     meta
 }
 
@@ -101,6 +105,40 @@ fn extract_tags(tags: &[symphonia::core::meta::Tag], meta: &mut TrackProbeMeta) 
             _ => {}
         }
     }
+}
+
+/// Walks every MP3 frame header without decoding audio. A VBR file without a
+/// Xing header otherwise gets a length guessed from its first frame.
+fn scan_duration_ms(path: &Path) -> Option<u64> {
+    let file = File::open(path).ok()?;
+    let mss = MediaSourceStream::new(
+        Box::new(file),
+        MediaSourceStreamOptions {
+            buffer_len: STREAM_BUF_SIZE,
+        },
+    );
+    let mut hint = Hint::new();
+    hint.with_extension("mp3");
+    let mut format = symphonia::default::get_probe()
+        .format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default())
+        .ok()?
+        .format;
+    let track = format
+        .tracks()
+        .iter()
+        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)?;
+    let track_id = track.id;
+    let time_base = track.codec_params.time_base?;
+
+    let mut frames = 0u64;
+    while let Ok(packet) = format.next_packet() {
+        if packet.track_id() == track_id {
+            frames = frames.saturating_add(packet.dur());
+        }
+    }
+    let time = time_base.calc_time(frames);
+    let ms = time.seconds.saturating_mul(1000) + (time.frac * 1000.0).round() as u64;
+    (ms > 0).then_some(ms)
 }
 
 fn estimate_duration_ms(size_bytes: u64, bitrate_bps: u64) -> u64 {
@@ -178,6 +216,9 @@ impl StreamingDecoder {
                 duration_ms = ms;
             }
         }
+        if let Some(ms) = scan_duration_ms(path) {
+            duration_ms = ms;
+        }
         if duration_ms == 0 {
             duration_ms = estimate_duration_ms(size_bytes, 128_000);
         }
@@ -240,7 +281,7 @@ impl StreamingDecoder {
         let seeked = self
             .format
             .seek(
-                SeekMode::Coarse,
+                SeekMode::Accurate,
                 SeekTo::Time {
                     time,
                     track_id: Some(self.track_id),

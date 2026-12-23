@@ -28,14 +28,14 @@ constexpr uint64_t kApplicationId = 1585383852019552390ULL;
 constexpr int64_t kMinPublishGapMs = 2000;
 constexpr int64_t kRetryMs = 10000;
 constexpr int64_t kRefreshMs = 30000;
-constexpr int64_t kSeekThresholdMs = 3000;
+constexpr int64_t kSeekThresholdMs = 1500;
 
 struct Presence {
     std::string title;
-    std::string artist;
+    std::string imageUrl;
     int64_t startMs = 0;
+    int64_t durationMs = 0;
     bool playing = false;
-    bool paused = false;
 };
 
 std::unique_ptr<discordpp::Client> g_client;
@@ -86,7 +86,7 @@ std::string fitField(std::string text) {
 }
 
 bool isActive(const Presence& p) {
-    return !p.title.empty() && (p.playing || p.paused);
+    return !p.title.empty() && p.playing;
 }
 
 bool needsPublish(const Presence& next, int64_t nowMs) {
@@ -95,9 +95,9 @@ bool needsPublish(const Presence& next, int64_t nowMs) {
     if (age < kMinPublishGapMs) return false;
     if (isActive(next) != isActive(g_sent)) return true;
     if (!isActive(next)) return false;
-    if (next.title != g_sent.title || next.artist != g_sent.artist ||
-        next.playing != g_sent.playing || next.paused != g_sent.paused) return true;
-    if (next.playing && std::llabs(next.startMs - g_sent.startMs) > kSeekThresholdMs) return true;
+    if (next.title != g_sent.title || next.imageUrl != g_sent.imageUrl ||
+        next.durationMs != g_sent.durationMs) return true;
+    if (std::llabs(next.startMs - g_sent.startMs) > kSeekThresholdMs) return true;
     return age >= (g_lastFailed ? kRetryMs : kRefreshMs);
 }
 
@@ -110,16 +110,22 @@ void publish(const Presence& p) {
 
     discordpp::Activity activity{};
     activity.SetType(discordpp::ActivityTypes::Listening);
+    activity.SetName("HieuMusic");
     activity.SetDetails(fitField(p.title));
-    std::string state = p.artist.empty() ? "HieuMusic" : ("by " + p.artist);
-    if (p.paused) state = "Paused · " + state;
-    activity.SetState(fitField(state));
 
-    if (p.playing) {
-        discordpp::ActivityTimestamps timestamps{};
-        timestamps.SetStart(static_cast<uint64_t>(p.startMs));
-        activity.SetTimestamps(timestamps);
+    if (!p.imageUrl.empty()) {
+        discordpp::ActivityAssets assets{};
+        assets.SetLargeImage(p.imageUrl);
+        activity.SetAssets(assets);
     }
+
+    // Start plus end makes Discord draw the elapsed / total progress bar.
+    discordpp::ActivityTimestamps timestamps{};
+    timestamps.SetStart(static_cast<uint64_t>(p.startMs));
+    if (p.durationMs > 0) {
+        timestamps.SetEnd(static_cast<uint64_t>(p.startMs + p.durationMs));
+    }
+    activity.SetTimestamps(timestamps);
 
     ++g_sendCount;
     g_status = "sent, no reply yet";
@@ -163,16 +169,16 @@ Java_com_monoplay_app_DiscordBridge_nativeStart(JNIEnv*, jclass) {
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_monoplay_app_DiscordBridge_nativeUpdate(JNIEnv* env, jclass,
-        jbyteArray title, jbyteArray artist, jlong positionMs,
-        jboolean playing, jboolean paused) {
+        jbyteArray title, jbyteArray imageUrl, jlong positionMs, jlong durationMs,
+        jboolean playing) {
     if (!g_client) return;
     const int64_t now = unixNowMs();
     Presence next;
     next.title = fromUtf8(env, title);
-    next.artist = fromUtf8(env, artist);
+    next.imageUrl = fromUtf8(env, imageUrl);
     next.startMs = now - (positionMs > 0 ? static_cast<int64_t>(positionMs) : 0);
+    next.durationMs = durationMs > 0 ? static_cast<int64_t>(durationMs) : 0;
     next.playing = playing == JNI_TRUE;
-    next.paused = paused == JNI_TRUE;
     if (!needsPublish(next, now)) return;
     publish(next);
     g_sent = next;

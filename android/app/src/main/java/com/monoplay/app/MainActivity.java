@@ -590,7 +590,12 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         menu.getMenu().add(0, 5, 4, "Xóa vĩnh viễn (.mp3)");
         boolean hasCover = !track.coverFile.isEmpty();
         menu.getMenu().add(0, 6, 2, hasCover ? "Đổi ảnh bìa" : "Thêm ảnh bìa");
-        if (hasCover) menu.getMenu().add(0, 7, 2, "Gỡ ảnh bìa");
+        if (hasCover) {
+            menu.getMenu().add(0, 7, 2, "Gỡ ảnh bìa");
+            menu.getMenu().add(0, 8, 2, "Hiện bìa trên Discord")
+                    .setCheckable(true)
+                    .setChecked(DiscordCover.isShared(this, track.coverFile));
+        }
 
         menu.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
@@ -617,6 +622,9 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
                 case 7:
                     removeCover(track.id);
                     return true;
+                case 8:
+                    toggleDiscordCover(track.coverFile);
+                    return true;
                 default:
                     return false;
             }
@@ -633,6 +641,17 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         Bitmap art = Covers.load(this, coverFile, dp(sizeDp));
         view.setImageBitmap(art);
         view.setVisibility(art != null ? View.VISIBLE : View.GONE);
+    }
+
+    private void toggleDiscordCover(String coverFile) {
+        boolean shared = !DiscordCover.isShared(this, coverFile);
+        DiscordCover.setShared(this, coverFile, shared);
+        Toast.makeText(this, shared
+                ? "Ảnh này sẽ được tải lên link công khai tạm thời (24 giờ)"
+                : "Ảnh này chỉ còn lưu trong máy", Toast.LENGTH_LONG).show();
+        if (!latestSnap.currentTrackId.isEmpty()) {
+            sendServiceAction(PlaybackService.ACTION_REFRESH_NOTIF);
+        }
     }
 
     private void launchCoverPicker(String trackId) {
@@ -1006,11 +1025,15 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
                 launchCoverPicker(trackId);
                 return;
             }
+            final String coverFile = latestSnap.currentCoverFile;
+            String discordItem = DiscordCover.isShared(this, coverFile)
+                    ? "Ẩn bìa khỏi Discord" : "Hiện bìa trên Discord";
             new AlertDialog.Builder(this)
                     .setTitle("Ảnh bìa")
-                    .setItems(new String[]{"Đổi ảnh bìa", "Gỡ ảnh bìa"}, (d, which) -> {
+                    .setItems(new String[]{"Đổi ảnh bìa", "Gỡ ảnh bìa", discordItem}, (d, which) -> {
                         if (which == 0) launchCoverPicker(trackId);
-                        else removeCover(trackId);
+                        else if (which == 1) removeCover(trackId);
+                        else toggleDiscordCover(coverFile);
                     })
                     .show();
         });
@@ -1204,6 +1227,7 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         }
 
         String msg = "• Discord: " + discord + "\n"
+                + "• Ảnh bìa Discord: " + DiscordCover.status() + "\n"
                 + "• RAM tiến trình (PSS): " + String.format(Locale.US, "%.1f MB", pssKb / 1024.0) + "\n"
                 + "• Heap Java/UI: " + Models.formatBytes(javaUsedBytes) + "\n"
                 + "• Buffer giải mã Rust: " + Models.formatBytes(decBuf) + "\n"
