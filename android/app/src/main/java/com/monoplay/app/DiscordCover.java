@@ -20,13 +20,37 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Discord only renders images it can fetch over HTTPS, so covers are uploaded to Uguu
- * (public link, expires after 3 hours) unless sharing is switched off for that picture.
+ * Discord only renders images it can fetch over HTTPS, so covers are uploaded to a public
+ * temporary host unless sharing is switched off for that picture. Hosts are tried in order,
+ * so one that is blocked by DNS or returning errors does not stop the cover from showing.
  */
 final class DiscordCover {
-    private static final String ENDPOINT =
-            "https://uguu.se/upload?output=text";
-    private static final long REUPLOAD_AFTER_MS = 150L * 60 * 1000;
+    private static final class Host {
+        final String name, endpoint, field, resultRegex;
+        final long reuseMs;
+        final String[] extra;
+
+        Host(String name, String endpoint, String field, String resultRegex, long reuseMs,
+             String... extra) {
+            this.name = name;
+            this.endpoint = endpoint;
+            this.field = field;
+            this.resultRegex = resultRegex;
+            this.reuseMs = reuseMs;
+            this.extra = extra;
+        }
+    }
+
+    private static final long HOUR_MS = 60L * 60 * 1000;
+    private static final Host[] HOSTS = {
+            new Host("x0.at", "https://x0.at/", "file",
+                    "https://x0\\.at/\\S+", 48 * HOUR_MS),
+            new Host("uguu", "https://uguu.se/upload?output=text", "files[]",
+                    "https://([a-z0-9-]+\\.)?uguu\\.se/\\S+", 150 * HOUR_MS / 60),
+            new Host("litterbox", "https://litterbox.catbox.moe/resources/internals/api.php",
+                    "fileToUpload", "https://litter\\.catbox\\.moe/\\S+", 23 * HOUR_MS,
+                    "reqtype", "fileupload", "time", "24h"),
+    };
     private static final long RETRY_MS = 60_000L;
 
     private static final ExecutorService POOL = Executors.newSingleThreadExecutor();
@@ -60,9 +84,9 @@ final class DiscordCover {
         if (coverFile == null || coverFile.isEmpty() || !isShared(context, coverFile)) return "";
         Context app = context.getApplicationContext();
         SharedPreferences prefs = prefs(app);
-        String cached = prefs.getString("uguu_url:" + coverFile, "");
-        long age = System.currentTimeMillis() - prefs.getLong("uguu_at:" + coverFile, 0L);
-        if (!cached.isEmpty() && age >= 0 && age < REUPLOAD_AFTER_MS) return cached;
+        String cached = prefs.getString("link:" + coverFile, "");
+        long left = prefs.getLong("until:" + coverFile, 0L) - System.currentTimeMillis();
+        if (!cached.isEmpty() && left > 0) return cached;
 
         Long failed = FAILED_AT.get(coverFile);
         if (failed != null && SystemClock.elapsedRealtime() - failed < RETRY_MS) return "";
@@ -71,16 +95,25 @@ final class DiscordCover {
         status = "đang tải ảnh lên";
         POOL.execute(() -> {
             try {
-                String url = upload(new File(new File(app.getFilesDir(), "covers"), coverFile));
-                prefs.edit()
-                        .putString("uguu_url:" + coverFile, url)
-                        .putLong("uguu_at:" + coverFile, System.currentTimeMillis())
-                        .apply();
-                FAILED_AT.remove(coverFile);
-                status = url;
-            } catch (Exception e) {
+                File file = new File(new File(app.getFilesDir(), "covers"), coverFile);
+                StringBuilder errors = new StringBuilder();
+                for (Host host : HOSTS) {
+                    try {
+                        String url = upload(host, file);
+                        prefs.edit()
+                                .putString("link:" + coverFile, url)
+                                .putLong("until:" + coverFile,
+                                        System.currentTimeMillis() + host.reuseMs)
+                                .apply();
+                        FAILED_AT.remove(coverFile);
+                        status = url;
+                        return;
+                    } catch (Exception e) {
+                        errors.append("\n").append(host.name).append(": ").append(e.getMessage());
+                    }
+                }
                 FAILED_AT.put(coverFile, SystemClock.elapsedRealtime());
-                status = "lỗi tải ảnh: " + e.getMessage();
+                status = "lỗi tải ảnh:" + errors;
             } finally {
                 IN_FLIGHT.remove(coverFile);
             }
@@ -88,14 +121,22 @@ final class DiscordCover {
         return "";
     }
 
-    private static String upload(File file) throws IOException {
+    private static String upload(Host host, File file) throws IOException {
         String boundary = "----HieuMusic" + System.nanoTime();
-        byte[] head = ("--" + boundary + "\r\n"
-                + "Content-Disposition: form-data; name=\"files[]\"; filename=\"cover.jpg\"\r\n"
-                + "Content-Type: image/jpeg\r\n\r\n").getBytes(StandardCharsets.US_ASCII);
+        StringBuilder form = new StringBuilder();
+        for (int i = 0; i < host.extra.length; i += 2) {
+            form.append("--").append(boundary).append("\r\n")
+                    .append("Content-Disposition: form-data; name=\"").append(host.extra[i])
+                    .append("\"\r\n\r\n").append(host.extra[i + 1]).append("\r\n");
+        }
+        form.append("--").append(boundary).append("\r\n")
+                .append("Content-Disposition: form-data; name=\"").append(host.field)
+                .append("\"; filename=\"cover.jpg\"\r\n")
+                .append("Content-Type: image/jpeg\r\n\r\n");
+        byte[] head = form.toString().getBytes(StandardCharsets.US_ASCII);
         byte[] tail = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.US_ASCII);
 
-        HttpURLConnection conn = (HttpURLConnection) new URL(ENDPOINT).openConnection();
+        HttpURLConnection conn = (HttpURLConnection) new URL(host.endpoint).openConnection();
         try (InputStream in = new FileInputStream(file)) {
             conn.setConnectTimeout(15_000);
             conn.setReadTimeout(30_000);
@@ -114,7 +155,7 @@ final class DiscordCover {
                 ByteArrayOutputStream body = new ByteArrayOutputStream();
                 copy(response, body);
                 String url = new String(body.toByteArray(), StandardCharsets.UTF_8).trim();
-                if (!url.matches("https://([a-z0-9-]+\\.)?uguu\\.se/\\S+") || url.length() > 256) {
+                if (!url.matches(host.resultRegex) || url.length() > 256) {
                     throw new IOException("phản hồi không hợp lệ");
                 }
                 return url;

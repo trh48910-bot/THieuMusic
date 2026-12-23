@@ -54,6 +54,13 @@ final class Covers {
                 (src.getWidth() - side) / 2, (src.getHeight() - side) / 2, side, side);
         if (side > STORE_PX) square = Bitmap.createScaledBitmap(square, STORE_PX, STORE_PX, true);
 
+        // JPEG has no alpha: put transparent PNG/WebP on white instead of black.
+        Bitmap flat = Bitmap.createBitmap(square.getWidth(), square.getHeight(), Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas canvas = new android.graphics.Canvas(flat);
+        canvas.drawColor(android.graphics.Color.WHITE);
+        canvas.drawBitmap(square, 0, 0, null);
+        square = flat;
+
         File tmp = File.createTempFile("cover", ".jpg", ctx.getFilesDir());
         boolean ok = false;
         try (FileOutputStream out = new FileOutputStream(tmp)) {
