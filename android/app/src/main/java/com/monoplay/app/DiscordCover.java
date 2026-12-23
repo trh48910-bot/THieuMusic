@@ -20,9 +20,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Discord only renders images it can fetch over HTTPS. Covers stay on the device unless
- * sharing is switched on for that picture; a shared one goes to Litterbox, whose public
- * link expires after 24 hours.
+ * Discord only renders images it can fetch over HTTPS, so covers are uploaded to Litterbox
+ * (public link, expires after 24 hours) unless sharing is switched off for that picture.
  */
 final class DiscordCover {
     private static final String ENDPOINT =
@@ -48,10 +47,10 @@ final class DiscordCover {
     }
 
     static boolean isShared(Context context, String coverFile) {
-        return prefs(context).getBoolean("share:" + coverFile, false);
+        return prefs(context).getBoolean("share:" + coverFile, true);
     }
 
-    /** Keyed by cover file, so every new picture starts private again. */
+    /** Keyed by cover file, so every new picture is shared until switched off. */
     static void setShared(Context context, String coverFile, boolean shared) {
         prefs(context).edit().putBoolean("share:" + coverFile, shared).apply();
         FAILED_AT.remove(coverFile);
