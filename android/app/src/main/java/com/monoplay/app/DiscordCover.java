@@ -97,7 +97,15 @@ final class DiscordCover {
             try {
                 File file = new File(new File(app.getFilesDir(), "covers"), coverFile);
                 StringBuilder errors = new StringBuilder();
-                for (Host host : HOSTS) {
+                java.util.List<Host> hosts = new java.util.ArrayList<>();
+                String key = app.getString(R.string.imgbb_key).trim();
+                if (!key.isEmpty()) {
+                    hosts.add(new Host("imgbb", "https://api.imgbb.com/1/upload", "image",
+                            "https://i\\.ibb\\.co/\\S+", 23 * HOUR_MS,
+                            "key", key, "expiration", "86400"));
+                }
+                java.util.Collections.addAll(hosts, HOSTS);
+                for (Host host : hosts) {
                     try {
                         String url = upload(host, file);
                         prefs.edit()
@@ -155,6 +163,13 @@ final class DiscordCover {
                 ByteArrayOutputStream body = new ByteArrayOutputStream();
                 copy(response, body);
                 String url = new String(body.toByteArray(), StandardCharsets.UTF_8).trim();
+                if (host.name.equals("imgbb")) {
+                    try {
+                        url = new org.json.JSONObject(url).getJSONObject("data").getString("url");
+                    } catch (org.json.JSONException e) {
+                        throw new IOException("phản hồi không hợp lệ");
+                    }
+                }
                 if (!url.matches(host.resultRegex) || url.length() > 256) {
                     throw new IOException("phản hồi không hợp lệ");
                 }

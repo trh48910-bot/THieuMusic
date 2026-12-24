@@ -40,6 +40,8 @@ jobs:
           gradle-version: '8.7'
 
       - name: Build Rust and Android APK
+        env:
+          IMGBB_KEY: ${{ secrets.IMGBB_KEY }}
         run: |
           chmod +x build.sh
           ./build.sh
