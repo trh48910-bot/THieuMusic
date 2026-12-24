@@ -62,7 +62,7 @@ final class Lyrics {
                 try (InputStream in = new FileInputStream(f)) {
                     parsed = parse(read(in));
                 }
-                if (id.equals(loadedId)) lines = parsed;
+                if (id.equals(loadedId)) lines = group(parsed);
             } catch (Exception ignored) {
                 SEARCHED.remove(id);
             }
@@ -97,6 +97,26 @@ final class Lyrics {
             }
             String words = raw.substring(end).trim();
             for (Long t : times) out.put(t, words);
+        }
+        return out;
+    }
+
+    /** Joins short, rapid lines so fast verses need fewer updates and do not fall behind. */
+    private static TreeMap<Long, String> group(TreeMap<Long, String> in) {
+        TreeMap<Long, String> out = new TreeMap<>();
+        long start = 0;
+        String text = "";
+        for (Map.Entry<Long, String> e : in.entrySet()) {
+            String next = e.getValue();
+            boolean join = !text.isEmpty() && !next.isEmpty() && e.getKey() - start < 3500
+                    && text.length() + next.length() + 3 <= 64;
+            if (join) {
+                text = text + " / " + next;
+            } else {
+                start = e.getKey();
+                text = next;
+            }
+            out.put(start, text);
         }
         return out;
     }

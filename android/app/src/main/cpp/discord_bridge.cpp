@@ -25,7 +25,9 @@
 // (Social SDK 1.10+ on Android). After the user signs in, Client::Connect() is used instead,
 // so presence no longer depends on the Discord app running.
 namespace {
-constexpr int64_t kLyricGapMs = 4000;
+constexpr int64_t kLyricGapMs = 1000;
+constexpr int64_t kWindowMs = 20000;       // at most kWindowSends updates per window
+constexpr std::size_t kWindowSends = 5;
 constexpr int64_t kSessionRetryMs = 60000;
 constexpr uint64_t kApplicationId = 1585383852019552390ULL;
 constexpr int64_t kMinPublishGapMs = 2000;
@@ -52,6 +54,7 @@ int g_sendCount = 0;
 int g_replyCount = 0;
 
 bool g_authBusy = false;
+std::deque<int64_t> g_sends;      // publish times inside the rate window
 bool g_connected = false;          // token accepted, Connect() called
 int64_t g_nextSessionTryMs = 0;
 std::string g_refreshToken;        // latest token in use
@@ -109,7 +112,10 @@ bool needsPublish(const Presence& next, int64_t nowMs) {
     if (next.title != g_sent.title || next.imageUrl != g_sent.imageUrl ||
         next.durationMs != g_sent.durationMs) return true;
     if (std::llabs(next.startMs - g_sent.startMs) > kSeekThresholdMs) return true;
-    if (next.state != g_sent.state && age >= kLyricGapMs) return true;
+    while (!g_sends.empty() && nowMs - g_sends.front() > kWindowMs) g_sends.pop_front();
+    if (next.state != g_sent.state && age >= kLyricGapMs && g_sends.size() < kWindowSends) {
+        return true;
+    }
     return age >= (g_lastFailed ? kRetryMs : kRefreshMs);
 }
 
@@ -123,8 +129,10 @@ void publish(const Presence& p) {
     discordpp::Activity activity{};
     activity.SetType(discordpp::ActivityTypes::Listening);
     activity.SetName("HieuMusic");
-    activity.SetDetails(fitField(p.title));
-    activity.SetState(fitField(p.state));
+    // Discord wraps details onto a second line but truncates state, so a lyric goes on top.
+    const bool lyric = p.state != "Made By THieu";
+    activity.SetDetails(fitField(lyric ? p.state : p.title));
+    activity.SetState(fitField(lyric ? p.title : p.state));
 
     if (!p.imageUrl.empty()) {
         discordpp::ActivityAssets assets{};
@@ -297,6 +305,7 @@ Java_com_monoplay_app_DiscordBridge_nativeUpdate(JNIEnv* env, jclass,
     g_sent = next;
     g_hasSent = true;
     g_lastPublishMs = now;
+    g_sends.push_back(now);
 }
 
 extern "C" JNIEXPORT void JNICALL

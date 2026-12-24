@@ -11,7 +11,7 @@ android {
         applicationId "com.monoplay.app"
         minSdk 26
         targetSdk 34
-        versionCode 6
+        versionCode 100 + (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInteger()
         versionName "1.4.0"
         resValue "string", "imgbb_key", System.getenv("IMGBB_KEY") ?: ""
 
@@ -26,12 +26,25 @@ android {
         }
     }
 
+    signingConfigs {
+        // One permanent key, so a new APK installs over the old one and keeps the library.
+        stable {
+            def path = System.getenv("KEYSTORE_FILE")
+            if (path) {
+                storeFile file(path)
+                storePassword System.getenv("KEYSTORE_PASS")
+                keyAlias "hieumusic"
+                keyPassword System.getenv("KEYSTORE_PASS")
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            signingConfig signingConfigs.debug
+            signingConfig System.getenv("KEYSTORE_FILE") ? signingConfigs.stable : signingConfigs.debug
         }
 
         debug {
