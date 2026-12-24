@@ -22,8 +22,11 @@
 // so the SDK is never touched concurrently and needs no extra native thread.
 //
 // Presence goes over the unauthenticated RPC transport to the installed Discord app
-// (Social SDK 1.10+ on Android). Calling Client::Connect() is deliberately absent.
+// (Social SDK 1.10+ on Android). After the user signs in, Client::Connect() is used instead,
+// so presence no longer depends on the Discord app running.
 namespace {
+constexpr int64_t kLyricGapMs = 4000;
+constexpr int64_t kSessionRetryMs = 60000;
 constexpr uint64_t kApplicationId = 1585383852019552390ULL;
 constexpr int64_t kMinPublishGapMs = 2000;
 constexpr int64_t kRetryMs = 10000;
@@ -33,6 +36,7 @@ constexpr int64_t kSeekThresholdMs = 1500;
 struct Presence {
     std::string title;
     std::string imageUrl;
+    std::string state;
     int64_t startMs = 0;
     int64_t durationMs = 0;
     bool playing = false;
@@ -46,6 +50,13 @@ int64_t g_lastPublishMs = 0;
 std::string g_status = "not started";
 int g_sendCount = 0;
 int g_replyCount = 0;
+
+bool g_authBusy = false;
+bool g_connected = false;          // token accepted, Connect() called
+int64_t g_nextSessionTryMs = 0;
+std::string g_refreshToken;        // latest token in use
+std::string g_tokenToSave;         // picked up by Java
+std::string g_account = "chua dang nhap";
 
 // Last SDK log lines, shown in the app so failures can be read without adb.
 std::mutex g_logMutex;
@@ -98,6 +109,7 @@ bool needsPublish(const Presence& next, int64_t nowMs) {
     if (next.title != g_sent.title || next.imageUrl != g_sent.imageUrl ||
         next.durationMs != g_sent.durationMs) return true;
     if (std::llabs(next.startMs - g_sent.startMs) > kSeekThresholdMs) return true;
+    if (next.state != g_sent.state && age >= kLyricGapMs) return true;
     return age >= (g_lastFailed ? kRetryMs : kRefreshMs);
 }
 
@@ -112,7 +124,7 @@ void publish(const Presence& p) {
     activity.SetType(discordpp::ActivityTypes::Listening);
     activity.SetName("HieuMusic");
     activity.SetDetails(fitField(p.title));
-    activity.SetState("Made By THieu");
+    activity.SetState(fitField(p.state));
 
     if (!p.imageUrl.empty()) {
         discordpp::ActivityAssets assets{};
@@ -145,7 +157,93 @@ std::string fromUtf8(JNIEnv* env, jbyteArray bytes) {
     env->GetByteArrayRegion(bytes, 0, length, reinterpret_cast<jbyte*>(out.data()));
     return out;
 }
+void onToken(discordpp::ClientResult result, std::string access, std::string refresh,
+             discordpp::AuthorizationTokenType type, int32_t, std::string) {
+    g_authBusy = false;
+    if (!g_client) return;
+    if (!result.Successful()) {
+        g_account = "dang nhap loi: " + result.Error();
+        return;
+    }
+    g_refreshToken = refresh;
+    g_tokenToSave = refresh;   // refresh tokens rotate, always store the newest
+    g_client->UpdateToken(type, access, [](discordpp::ClientResult r) {
+        if (!g_client) return;
+        if (!r.Successful()) {
+            g_account = "token loi: " + r.Error();
+            return;
+        }
+        if (!g_connected) {
+            g_connected = true;
+            g_client->Connect();
+        }
+    });
+}
+
+void refreshSession() {
+    if (!g_client || g_authBusy || g_refreshToken.empty()) return;
+    g_authBusy = true;
+    g_account = "dang ket noi";
+    g_client->RefreshToken(kApplicationId, g_refreshToken, onToken);
+}
 }  // namespace
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_monoplay_app_DiscordBridge_nativeLogin(JNIEnv*, jclass) {
+    if (!g_client || g_authBusy) return;
+    g_authBusy = true;
+    g_account = "dang cho cap quyen";
+    auto verifier = g_client->CreateAuthorizationCodeVerifier();
+    discordpp::AuthorizationArgs args{};
+    args.SetClientId(kApplicationId);
+    args.SetScopes(discordpp::Client::GetDefaultPresenceScopes());
+    args.SetCodeChallenge(verifier.Challenge());
+    const std::string secret = verifier.Verifier();
+    g_client->Authorize(args, [secret](discordpp::ClientResult result, std::string code,
+                                       std::string redirectUri) {
+        if (!g_client || !result.Successful()) {
+            g_authBusy = false;
+            g_account = "dang nhap loi: " + result.Error();
+            return;
+        }
+        g_client->GetToken(kApplicationId, code, secret, redirectUri, onToken);
+    });
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_monoplay_app_DiscordBridge_nativeWantsSession(JNIEnv*, jclass) {
+    return g_client && !g_connected && !g_authBusy && unixNowMs() >= g_nextSessionTryMs;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_monoplay_app_DiscordBridge_nativeResumeSession(JNIEnv* env, jclass, jbyteArray token) {
+    g_refreshToken = fromUtf8(env, token);
+    g_nextSessionTryMs = unixNowMs() + kSessionRetryMs;
+    refreshSession();
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_monoplay_app_DiscordBridge_nativeTakeRefreshToken(JNIEnv* env, jclass) {
+    jstring out = env->NewStringUTF(ascii(g_tokenToSave).c_str());
+    g_tokenToSave.clear();
+    return out;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_monoplay_app_DiscordBridge_nativeLogout(JNIEnv*, jclass) {
+    if (g_client) {
+        g_client->ClearRichPresence();
+        g_client->Disconnect();
+        discordpp::RunCallbacks();
+        g_client.reset();
+    }
+    g_refreshToken.clear();
+    g_tokenToSave.clear();
+    g_authBusy = false;
+    g_connected = false;
+    g_hasSent = false;
+    g_account = "chua dang nhap";
+}
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_monoplay_app_DiscordBridge_nativeStart(JNIEnv*, jclass) {
@@ -159,6 +257,19 @@ Java_com_monoplay_app_DiscordBridge_nativeStart(JNIEnv*, jclass) {
             },
             discordpp::LoggingSeverity::Verbose);
         g_client->SetApplicationId(kApplicationId);
+        g_client->SetStatusChangedCallback([](discordpp::Client::Status status,
+                                              discordpp::Client::Error, int32_t) {
+            if (status == discordpp::Client::Status::Ready) {
+                g_account = "da dang nhap";
+                g_hasSent = false;   // publish again over the new connection
+            } else if (status == discordpp::Client::Status::Disconnected) {
+                g_account = "mat ket noi";
+            }
+        });
+        g_client->SetTokenExpirationCallback([]() { refreshSession(); });
+        g_connected = false;
+        g_authBusy = false;
+        g_nextSessionTryMs = 0;
         g_hasSent = false;
         g_status = "waiting for a track";
     } catch (...) {
@@ -170,13 +281,14 @@ Java_com_monoplay_app_DiscordBridge_nativeStart(JNIEnv*, jclass) {
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_monoplay_app_DiscordBridge_nativeUpdate(JNIEnv* env, jclass,
-        jbyteArray title, jbyteArray imageUrl, jlong positionMs, jlong durationMs,
+        jbyteArray title, jbyteArray imageUrl, jbyteArray state, jlong positionMs, jlong durationMs,
         jboolean playing) {
     if (!g_client) return;
     const int64_t now = unixNowMs();
     Presence next;
     next.title = fromUtf8(env, title);
     next.imageUrl = fromUtf8(env, imageUrl);
+    next.state = fromUtf8(env, state);
     next.startMs = now - (positionMs > 0 ? static_cast<int64_t>(positionMs) : 0);
     next.durationMs = durationMs > 0 ? static_cast<int64_t>(durationMs) : 0;
     next.playing = playing == JNI_TRUE;
@@ -194,7 +306,7 @@ Java_com_monoplay_app_DiscordBridge_nativeRunCallbacks(JNIEnv*, jclass) {
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_monoplay_app_DiscordBridge_nativeStatus(JNIEnv* env, jclass) {
-    std::string report = g_status + "\nsent=" + std::to_string(g_sendCount) +
+    std::string report = g_account + "\n" + g_status + "\nsent=" + std::to_string(g_sendCount) +
                          " replies=" + std::to_string(g_replyCount);
     {
         std::lock_guard<std::mutex> lock(g_logMutex);

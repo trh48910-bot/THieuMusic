@@ -15,6 +15,7 @@ public final class DiscordBridge {
     public static native void nativeUpdate(
             byte[] title,
             byte[] imageUrl,
+            byte[] state,
             long positionMs,
             long durationMs,
             boolean playing
@@ -22,4 +23,9 @@ public final class DiscordBridge {
     public static native void nativeRunCallbacks();
     public static native String nativeStatus();
     public static native void nativeStop();
+    public static native void nativeLogin();
+    public static native void nativeLogout();
+    public static native boolean nativeWantsSession();
+    public static native void nativeResumeSession(byte[] refreshToken);
+    public static native String nativeTakeRefreshToken();
 }

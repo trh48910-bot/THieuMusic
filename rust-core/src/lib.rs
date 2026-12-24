@@ -709,6 +709,33 @@ pub extern "system" fn Java_com_monoplay_app_NativeBridge_nativeSeekMs(
 ///    -1 : track ended and playlist finished (stop playback)
 ///    -2 : track automatically advanced to next track (refresh notification/metadata)
 #[no_mangle]
+pub extern "system" fn Java_com_monoplay_app_NativeBridge_nativeMoveTrack(
+    mut env: JNIEnv,
+    _class: JClass,
+    playlist_id: JString,
+    track_id: JString,
+    to: jint,
+) -> jstring {
+    let pid = jstr_to_string(&mut env, &playlist_id);
+    let tid = jstr_to_string(&mut env, &track_id);
+    let out = with_engine(|e| {
+        e.store.move_track(&pid, &tid, to.max(0) as usize)?;
+        e.refresh_active_queue_keep_current();
+        Ok(ok_json())
+    })
+    .unwrap_or_else(|e| err_json(&e));
+    to_jstring(&env, out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_monoplay_app_NativeBridge_nativeSampleRate(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jint {
+    with_engine(|e| Ok(e.playback.last_sample_rate as jint)).unwrap_or(44_100)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_monoplay_app_NativeBridge_nativeReadPcm(
     env: JNIEnv,
     _class: JClass,

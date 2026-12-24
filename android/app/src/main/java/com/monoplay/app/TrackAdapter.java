@@ -25,6 +25,7 @@ public class TrackAdapter extends BaseAdapter {
         void onTrackClick(Models.TrackItem track, int position);
         void onTrackMenu(View anchor, Models.TrackItem track);
         void onTrackCover(Models.TrackItem track);
+        void onTrackLongPress(int position);
     }
 
     private final Context ctx;
@@ -32,6 +33,16 @@ public class TrackAdapter extends BaseAdapter {
     private final List<Models.TrackItem> items = new ArrayList<>();
     private String playingTrackId = "";
     private boolean isPlaying = false;
+    private int dragging = -1;
+
+    public void setDragging(int position) {
+        dragging = position;
+        notifyDataSetChanged();
+    }
+
+    public void move(int from, int to) {
+        items.add(to, items.remove(from));
+    }
 
     public TrackAdapter(Context ctx, Listener listener) {
         this.ctx = ctx;
@@ -195,6 +206,11 @@ public class TrackAdapter extends BaseAdapter {
                 + "  •  " + Models.formatBytes(item.sizeBytes));
 
         h.root.setOnClickListener(v -> listener.onTrackClick(item, position));
+        h.root.setAlpha(position == dragging ? 0.5f : 1f);
+        h.root.setOnLongClickListener(v -> {
+            listener.onTrackLongPress(position);
+            return true;
+        });
         h.moreBtn.setOnClickListener(v -> listener.onTrackMenu(v, item));
 
         return convertView;

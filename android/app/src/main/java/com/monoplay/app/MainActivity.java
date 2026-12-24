@@ -72,6 +72,9 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
     private Models.Snapshot latestSnap = new Models.Snapshot();
 
     private TrackAdapter adapter;
+    private DragListView dragList;
+    private static final int REQ_PICK_LRC = 2004;
+    private String pendingLyricTrackId = "";
     private LinearLayout playlistStrip;
     private TextView summaryText;
     private TextView emptyText;
@@ -98,6 +101,11 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         @Override
         public void run() {
             refreshSnapshotUI();
+            try {
+                DiscordSession.tick(MainActivity.this);
+            } catch (Throwable ignored) {
+                // Discord is optional.
+            }
             handler.postDelayed(this, 450);
         }
     };
@@ -108,6 +116,7 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         com.discord.socialsdk.DiscordSocialSdkInit.setEngineActivity(this);
         if (savedInstanceState != null) {
             pendingCoverTrackId = savedInstanceState.getString(STATE_COVER_TRACK);
+            pendingLyricTrackId = savedInstanceState.getString("lyric_track", "");
         }
         NativeBridge.nativeInit(getFilesDir().getAbsolutePath());
 
@@ -121,6 +130,7 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         outState.putString(STATE_COVER_TRACK, pendingCoverTrackId);
+        outState.putString("lyric_track", pendingLyricTrackId);
     }
 
     @Override
@@ -282,11 +292,16 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         listWrap.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        ListView listView = new ListView(this);
+        adapter = new TrackAdapter(this, this);
+        DragListView listView = new DragListView(this, adapter, (trackId, to) -> {
+            NativeBridge.nativeMoveTrack(selectedPlaylistId, trackId, to);
+            reloadTracksForSelectedPlaylist();
+            refreshSnapshotUI();
+        });
+        dragList = listView;
         listView.setDivider(new ColorDrawable(Color.parseColor("#181818")));
         listView.setDividerHeight(dp(1));
         listView.setCacheColorHint(Color.BLACK);
-        adapter = new TrackAdapter(this, this);
         listView.setAdapter(adapter);
 
         emptyText = new TextView(this);
@@ -597,8 +612,21 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
                     .setChecked(DiscordCover.isShared(this, track.coverFile));
         }
 
+        menu.getMenu().add(0, 9, 5, "Thêm lời (.lrc)");
+        menu.getMenu().add(0, 10, 6, DiscordSession.isLoggedIn(this)
+                ? "Đăng xuất Discord" : "Đăng nhập Discord");
+
         menu.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
+                case 9:
+                    pendingLyricTrackId = track.id;
+                    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQ_PICK_LRC);
+                    return true;
+                case 10:
+                    if (DiscordSession.isLoggedIn(this)) DiscordSession.logout(this);
+                    else DiscordSession.login();
+                    return true;
                 case 1:
                     onTrackClick(track, 0);
                     return true;
@@ -630,6 +658,11 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
             }
         });
         menu.show();
+    }
+
+    @Override
+    public void onTrackLongPress(int position) {
+        dragList.startDrag(position);
     }
 
     @Override
@@ -727,6 +760,14 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_LRC) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                boolean ok = Lyrics.importFile(this, pendingLyricTrackId, data.getData());
+                Toast.makeText(this, ok ? "Đã thêm lời bài hát" : "File không có mốc thời gian .lrc",
+                        Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
         if (requestCode == REQ_PICK_COVER) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
                 importCover(data.getData());

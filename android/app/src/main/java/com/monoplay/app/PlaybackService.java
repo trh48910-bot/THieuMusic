@@ -72,7 +72,7 @@ public class PlaybackService extends Service {
     private final Runnable discordTicker = new Runnable() {
         @Override public void run() {
             try {
-                DiscordBridge.nativeRunCallbacks();
+                DiscordSession.tick(PlaybackService.this);
             } catch (Throwable ignored) {
                 return;
             }
@@ -84,11 +84,16 @@ public class PlaybackService extends Service {
     private void syncDiscordPresence() {
         try {
             Models.Snapshot snap = Models.Snapshot.parse(NativeBridge.nativeGetSnapshotJson());
+            long heardMs = Math.max(0L, snap.positionMs - outputLatencyMs);
+            String line = snap.isPlaying ? Lyrics.lineAt(this, snap.currentTrackId,
+                    snap.currentTitle, snap.durationMs, heardMs) : "";
             DiscordBridge.nativeUpdate(
                     snap.currentTitle.getBytes(java.nio.charset.StandardCharsets.UTF_8),
                     (snap.isPlaying ? DiscordCover.urlFor(this, snap.currentCoverFile) : "")
                             .getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                    Math.max(0L, snap.positionMs - outputLatencyMs),
+                    (line.isEmpty() ? "Made By THieu" : line)
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    heardMs,
                     snap.durationMs,
                     snap.isPlaying
             );
@@ -114,14 +119,22 @@ public class PlaybackService extends Service {
             NativeBridge.nativePause();
             releaseWakeLock();
             updateNotificationAndSession();
-        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
-                || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+            // Short notification sounds: lower the volume instead of stopping.
+            AudioTrack t = audioTrack;
+            if (t != null) try { t.setVolume(0.25f); } catch (Exception ignored) {}
+        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
             Models.Snapshot snap = Models.Snapshot.parse(NativeBridge.nativeGetSnapshotJson());
             resumeOnFocusGain = snap.isPlaying;
             NativeBridge.nativePause();
             releaseWakeLock();
             updateNotificationAndSession();
-        } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN && resumeOnFocusGain) {
+        } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN && !resumeOnFocusGain) {
+            AudioTrack t = audioTrack;
+            if (t != null) try { t.setVolume(1f); } catch (Exception ignored) {}
+        } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
+            AudioTrack t = audioTrack;
+            if (t != null) try { t.setVolume(1f); } catch (Exception ignored) {}
             resumeOnFocusGain = false;
             NativeBridge.nativeResume();
             acquireWakeLock();
@@ -418,8 +431,7 @@ public class PlaybackService extends Service {
             while (serviceRunning) {
                 int n = NativeBridge.nativeReadPcm(pcm);
                 if (n > 0) {
-                    Models.Snapshot snap = Models.Snapshot.parse(NativeBridge.nativeGetSnapshotJson());
-                    ensureAudioTrack(snap.sampleRate);
+                    ensureAudioTrack(NativeBridge.nativeSampleRate());
                     if (audioTrack != null) {
                         if (audioTrack.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) {
                             try {
@@ -478,7 +490,8 @@ public class PlaybackService extends Service {
                 AudioFormat.CHANNEL_OUT_STEREO,
                 AudioFormat.ENCODING_PCM_16BIT
         );
-        int bufBytes = Math.max(minBuf * 2, PCM_CHUNK_SAMPLES * 2 * 2);
+        // About 350 ms of stereo 16-bit, enough to ride out scheduling stalls on app switches.
+        int bufBytes = Math.max(minBuf * 4, sampleRate * 4 * 35 / 100);
         AudioAttributes attrs = new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)

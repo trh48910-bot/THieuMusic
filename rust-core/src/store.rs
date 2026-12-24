@@ -312,6 +312,25 @@ impl LibraryStore {
         self.save()
     }
 
+    pub fn move_track(&mut self, playlist_id: &str, track_id: &str, to: usize) -> Result<(), String> {
+        if playlist_id == ALL_PLAYLIST_ID {
+            let from = self.data.tracks.iter().position(|t| t.id == track_id)
+                .ok_or_else(|| "Không tìm thấy bài hát".to_string())?;
+            let track = self.data.tracks.remove(from);
+            let to = to.min(self.data.tracks.len());
+            self.data.tracks.insert(to, track);
+        } else {
+            let pl = self.data.playlists.iter_mut().find(|p| p.id == playlist_id)
+                .ok_or_else(|| "Không tìm thấy playlist".to_string())?;
+            let from = pl.track_ids.iter().position(|id| id == track_id)
+                .ok_or_else(|| "Bài hát không nằm trong playlist này".to_string())?;
+            let id = pl.track_ids.remove(from);
+            let to = to.min(pl.track_ids.len());
+            pl.track_ids.insert(to, id);
+        }
+        self.save()
+    }
+
     pub fn playlist_name(&self, playlist_id: &str) -> String {
         if playlist_id == ALL_PLAYLIST_ID {
             return "Tất cả bài hát".to_string();

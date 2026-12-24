@@ -68,5 +68,9 @@ public final class NativeBridge {
 
     public static native String nativeGetSnapshotJson();
 
+    public static native String nativeMoveTrack(String playlistId, String trackId, int toIndex);
+
+    public static native int nativeSampleRate();
+
     public static native String nativeCleanupAndGetStatsJson();
 }
