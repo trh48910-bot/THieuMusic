@@ -39,6 +39,17 @@ final class Lyrics {
         return new File(new File(c.getFilesDir(), "lyrics"), trackId + ".lrc");
     }
 
+    private static final String PREFS = "lyrics";
+    private static final int DEFAULT_LEAD_MS = 3000;
+
+    static int leadMs(Context c) {
+        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("lead", DEFAULT_LEAD_MS);
+    }
+
+    static void setLeadMs(Context c, int ms) {
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("lead", ms).apply();
+    }
+
     static String lineAt(Context c, String trackId, String title, long durationMs, long posMs) {
         if (trackId.isEmpty()) return "";
         if (!trackId.equals(loadedId)) load(c.getApplicationContext(), trackId, title, durationMs);
@@ -108,8 +119,8 @@ final class Lyrics {
         String text = "";
         for (Map.Entry<Long, String> e : in.entrySet()) {
             String next = e.getValue();
-            boolean join = !text.isEmpty() && !next.isEmpty() && e.getKey() - start < 3500
-                    && text.length() + next.length() + 3 <= 64;
+            boolean join = !text.isEmpty() && !next.isEmpty() && e.getKey() - start < 5000
+                    && text.length() + next.length() + 3 <= 72;
             if (join) {
                 text = text + " / " + next;
             } else {

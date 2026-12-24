@@ -613,11 +613,15 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         }
 
         menu.getMenu().add(0, 9, 5, "Thêm lời (.lrc)");
+        menu.getMenu().add(0, 11, 5, "Lời hiện sớm bao nhiêu giây");
         menu.getMenu().add(0, 10, 6, DiscordSession.isLoggedIn(this)
                 ? "Đăng xuất Discord" : "Đăng nhập Discord");
 
         menu.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
+                case 11:
+                    showLyricLeadDialog();
+                    return true;
                 case 9:
                     pendingLyricTrackId = track.id;
                     startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
@@ -689,9 +693,17 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
 
     private void launchCoverPicker(String trackId) {
         pendingCoverTrackId = trackId;
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("image/*");
+        Intent intent;
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            intent = new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES);
+            intent.setType("image/*");
+            intent.putExtra(android.provider.MediaStore.EXTRA_PICK_IMAGES_MAX, 50);
+            intent.putExtra("android.provider.extra.PICK_IMAGES_IN_ORDER", true);
+        } else {
+            intent = new Intent(Intent.ACTION_PICK,
+                    android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        }
         try {
             startActivityForResult(intent, REQ_PICK_COVER);
         } catch (ActivityNotFoundException e) {
@@ -699,10 +711,52 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         }
     }
 
-    private void importCover(Uri uri) {
-        final String trackId = pendingCoverTrackId;
+    private void showLyricLeadDialog() {
+        final String[] labels = new String[13];
+        for (int i = 0; i < labels.length; i++) labels[i] = (i / 2.0) + " giây";
+        new AlertDialog.Builder(this)
+                .setTitle("Lời còn chậm thì tăng lên")
+                .setSingleChoiceItems(labels, Math.min(12, Lyrics.leadMs(this) / 500), (d, which) -> {
+                    Lyrics.setLeadMs(this, which * 500);
+                    d.dismiss();
+                })
+                .show();
+    }
+
+    /** First picture goes to the chosen track, the rest to the following tracks without a cover. */
+    private void importCovers(Intent data) {
+        final String first = pendingCoverTrackId;
         pendingCoverTrackId = null;
-        if (trackId == null) return;
+        if (first == null) return;
+
+        List<Uri> uris = new ArrayList<>();
+        if (data.getClipData() != null) {
+            for (int i = 0; i < data.getClipData().getItemCount(); i++) {
+                uris.add(data.getClipData().getItemAt(i).getUri());
+            }
+        } else if (data.getData() != null) {
+            uris.add(data.getData());
+        }
+        if (uris.isEmpty()) return;
+
+        importCover(first, uris.get(0));
+        int next = 1;
+        boolean after = false;
+        for (Models.TrackItem t : currentTracks) {
+            if (next >= uris.size()) break;
+            if (t.id.equals(first)) {
+                after = true;
+            } else if (after && t.coverFile.isEmpty()) {
+                importCover(t.id, uris.get(next++));
+            }
+        }
+        if (next < uris.size()) {
+            Toast.makeText(this, "Dư " + (uris.size() - next) + " ảnh, hết bài chưa có bìa",
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void importCover(String trackId, Uri uri) {
         ensureIoPool();
         ioPool.execute(() -> {
             String error = null;
@@ -769,9 +823,7 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
             return;
         }
         if (requestCode == REQ_PICK_COVER) {
-            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
-                importCover(data.getData());
-            }
+            if (resultCode == RESULT_OK && data != null) importCovers(data);
             return;
         }
         if (requestCode != REQ_PICK_MP3 || resultCode != RESULT_OK || data == null) return;

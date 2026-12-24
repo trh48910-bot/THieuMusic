@@ -68,8 +68,6 @@ public class PlaybackService extends Service {
     private boolean noisyRegistered = false;
     private boolean resumeOnFocusGain = false;
     private final android.os.Handler discordHandler = new android.os.Handler(android.os.Looper.getMainLooper());
-    /** Send each line slightly early to cover the trip to Discord. Raise if still late. */
-    private static final long LYRIC_LEAD_MS = 1200;
     private final Runnable discordTicker = new Runnable() {
         @Override public void run() {
             try {
@@ -87,7 +85,7 @@ public class PlaybackService extends Service {
             Models.Snapshot snap = Models.Snapshot.parse(NativeBridge.nativeGetSnapshotJson());
             long heardMs = Math.max(0L, snap.positionMs - outputLatencyMs);
             String line = snap.isPlaying ? Lyrics.lineAt(this, snap.currentTrackId,
-                    snap.currentTitle, snap.durationMs, heardMs + LYRIC_LEAD_MS) : "";
+                    snap.currentTitle, snap.durationMs, heardMs + Lyrics.leadMs(this)) : "";
             DiscordBridge.nativeUpdate(
                     snap.currentTitle.getBytes(java.nio.charset.StandardCharsets.UTF_8),
                     (snap.isPlaying ? DiscordCover.urlFor(this, snap.currentCoverFile) : "")
