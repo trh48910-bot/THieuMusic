@@ -196,7 +196,8 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.BLACK);
+        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFF2A0F45, 0xFF0B0714, 0xFF000000}));
         root.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ));
@@ -206,7 +207,7 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(16), dp(14), dp(12), dp(12));
-        header.setBackgroundColor(Color.BLACK);
+        header.setBackgroundColor(Color.TRANSPARENT);
 
         LinearLayout brand = new LinearLayout(this);
         brand.setOrientation(LinearLayout.HORIZONTAL);
@@ -219,6 +220,8 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         appTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         appTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         appTitle.setLetterSpacing(0.12f);
+        appTitle.getPaint().setShader(new android.graphics.LinearGradient(0, 0, dp(150), 0,
+                0xFFFF5FA2, 0xFF8A7BFF, android.graphics.Shader.TileMode.CLAMP));
 
         TextView rustPill = new TextView(this);
         rustPill.setText("RUST");
@@ -282,6 +285,7 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         addMp3Btn.setOnClickListener(v -> launchMp3Picker());
 
         subBar.addView(summaryText);
+        subBar.addView(linkButton());
         subBar.addView(addMp3Btn);
         root.addView(subBar);
 
@@ -797,6 +801,35 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         }
     }
 
+    private final LinkImport linkImport = new LinkImport(this);
+
+    void onLinkImported() {
+        reloadLibrary(false);
+        refreshSnapshotUI();
+    }
+
+    private Button linkButton() {
+        Button b = new Button(this);
+        b.setText("✨ LINK");
+        b.setTextColor(Color.WHITE);
+        b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0xFFFF2D75, 0xFF7B2FF7});
+        bg.setCornerRadius(dp(20));
+        b.setBackground(bg);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(92), dp(40));
+        lp.rightMargin = dp(8);
+        b.setLayoutParams(lp);
+        b.setOnTouchListener((v, e) -> {
+            float scale = e.getAction() == android.view.MotionEvent.ACTION_DOWN ? 0.92f : 1f;
+            v.animate().scaleX(scale).scaleY(scale).setDuration(90).start();
+            return false;
+        });
+        b.setOnClickListener(v -> linkImport.ask(dialogContainer(),
+                styledInput("", "Dán link TikTok / YouTube"), selectedPlaylistId));
+        return b;
+    }
+
     private void launchMp3Picker() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -819,6 +852,12 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
                 boolean ok = Lyrics.importFile(this, pendingLyricTrackId, data.getData());
                 Toast.makeText(this, ok ? "Đã thêm lời bài hát" : "File không có mốc thời gian .lrc",
                         Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        if (requestCode == LinkImport.REQ_COVER) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                linkImport.onCoverPicked(data.getData());
             }
             return;
         }

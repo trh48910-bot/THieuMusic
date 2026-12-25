@@ -52,6 +52,8 @@ jobs:
       - name: Build Rust and Android APK
         env:
           IMGBB_KEY: ${{ secrets.IMGBB_KEY }}
+          COBALT_URL: ${{ secrets.COBALT_URL }}
+          COBALT_KEY: ${{ secrets.COBALT_KEY }}
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
         run: |
           chmod +x build.sh

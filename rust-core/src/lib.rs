@@ -1,4 +1,5 @@
 mod audio;
+mod fetch;
 mod model;
 mod store;
 
