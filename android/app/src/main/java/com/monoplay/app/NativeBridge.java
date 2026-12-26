@@ -13,10 +13,6 @@ public final class NativeBridge {
 
     public static native String nativeGetPlaylistTracksJson(String playlistId);
 
-    public static native String nativeProbeLink(String text, String apiUrl, String apiKey);
-
-    public static native String nativeDownload(String url, String destPath, boolean audio);
-
     public static native String nativeAllocateImportSlot();
 
     public static native String nativeFinalizeImport(
@@ -68,6 +64,8 @@ public final class NativeBridge {
      * Pulls interleaved stereo 16-bit PCM into outArray.
      * >0: sample count, 0: paused/idle, -1: stopped/end of queue, -2: advanced to next track.
      */
+    public static native void nativeApplyGain(short[] pcm, int len, int percent, int done, int fade);
+
     public static native int nativeReadPcm(short[] outArray);
 
     public static native String nativeGetSnapshotJson();

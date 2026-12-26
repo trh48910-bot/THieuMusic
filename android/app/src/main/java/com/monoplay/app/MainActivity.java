@@ -166,15 +166,11 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
     }
 
     private void requestNotifPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                    != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(
-                        new String[]{Manifest.permission.POST_NOTIFICATIONS},
-                        REQ_NOTIF_PERM
-                );
-            }
-        }
+        List<String> need = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= 33) need.add(Manifest.permission.POST_NOTIFICATIONS);
+        if (Build.VERSION.SDK_INT >= 31) need.add(Manifest.permission.BLUETOOTH_CONNECT);
+        need.removeIf(p -> checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED);
+        if (!need.isEmpty()) requestPermissions(need.toArray(new String[0]), REQ_NOTIF_PERM);
     }
 
     private int dp(float v) {
@@ -196,8 +192,7 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFF2A0F45, 0xFF0B0714, 0xFF000000}));
+        root.setBackgroundColor(Color.BLACK);
         root.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ));
@@ -207,7 +202,7 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(16), dp(14), dp(12), dp(12));
-        header.setBackgroundColor(Color.TRANSPARENT);
+        header.setBackgroundColor(Color.BLACK);
 
         LinearLayout brand = new LinearLayout(this);
         brand.setOrientation(LinearLayout.HORIZONTAL);
@@ -220,8 +215,6 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         appTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         appTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         appTitle.setLetterSpacing(0.12f);
-        appTitle.getPaint().setShader(new android.graphics.LinearGradient(0, 0, dp(150), 0,
-                0xFFFF5FA2, 0xFF8A7BFF, android.graphics.Shader.TileMode.CLAMP));
 
         TextView rustPill = new TextView(this);
         rustPill.setText("RUST");
@@ -285,7 +278,16 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         addMp3Btn.setOnClickListener(v -> launchMp3Picker());
 
         subBar.addView(summaryText);
-        subBar.addView(linkButton());
+        TextView settingsBtn = new TextView(this);
+        settingsBtn.setText("CÀI ĐẶT");
+        settingsBtn.setTextColor(Color.WHITE);
+        settingsBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        settingsBtn.setPadding(dp(14), dp(8), dp(14), dp(8));
+        settingsBtn.setBackground(box(Color.BLACK, Color.WHITE, 18, 1));
+        settingsBtn.setOnClickListener(v -> openSettings());
+        LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(-2, -2);
+        gap.rightMargin = dp(8);
+        subBar.addView(settingsBtn, gap);
         subBar.addView(addMp3Btn);
         root.addView(subBar);
 
@@ -599,71 +601,15 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
 
     @Override
     public void onTrackMenu(View anchor, Models.TrackItem track) {
-        PopupMenu menu = new PopupMenu(this, anchor);
-        menu.getMenu().add(0, 1, 0, "Phát từ bài này");
-        menu.getMenu().add(0, 2, 1, "Đổi tên bài hát");
-        menu.getMenu().add(0, 3, 2, "Thêm vào playlist...");
-        if (!Models.ALL_PLAYLIST_ID.equals(selectedPlaylistId)) {
-            menu.getMenu().add(0, 4, 3, "Gỡ khỏi playlist này");
-        }
-        menu.getMenu().add(0, 5, 4, "Xóa vĩnh viễn (.mp3)");
-        boolean hasCover = !track.coverFile.isEmpty();
-        menu.getMenu().add(0, 6, 2, hasCover ? "Đổi ảnh bìa" : "Thêm ảnh bìa");
-        if (hasCover) {
-            menu.getMenu().add(0, 7, 2, "Gỡ ảnh bìa");
-            menu.getMenu().add(0, 8, 2, "Hiện bìa trên Discord")
-                    .setCheckable(true)
-                    .setChecked(DiscordCover.isShared(this, track.coverFile));
-        }
-
-        menu.getMenu().add(0, 9, 5, "Thêm lời (.lrc)");
-        menu.getMenu().add(0, 11, 5, "Lời hiện sớm bao nhiêu giây");
-        menu.getMenu().add(0, 10, 6, DiscordSession.isLoggedIn(this)
-                ? "Đăng xuất Discord" : "Đăng nhập Discord");
-
+        android.widget.PopupMenu menu = new android.widget.PopupMenu(this, anchor);
+        menu.getMenu().add(0, 1, 0, "Đổi tên nhạc");
+        menu.getMenu().add(0, 2, 1, "Đổi ảnh bìa");
+        menu.getMenu().add(0, 3, 2, "Xóa nhạc");
         menu.setOnMenuItemClickListener(item -> {
-            switch (item.getItemId()) {
-                case 11:
-                    showLyricLeadDialog();
-                    return true;
-                case 9:
-                    pendingLyricTrackId = track.id;
-                    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                            .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQ_PICK_LRC);
-                    return true;
-                case 10:
-                    if (DiscordSession.isLoggedIn(this)) DiscordSession.logout(this);
-                    else DiscordSession.login();
-                    return true;
-                case 1:
-                    onTrackClick(track, 0);
-                    return true;
-                case 2:
-                    showRenameTrackDialog(track);
-                    return true;
-                case 3:
-                    showAddToPlaylistDialog(track);
-                    return true;
-                case 4:
-                    NativeBridge.nativeRemoveTrackFromPlaylist(selectedPlaylistId, track.id);
-                    reloadLibrary(false);
-                    refreshSnapshotUI();
-                    return true;
-                case 5:
-                    confirmDeleteTrack(track);
-                    return true;
-                case 6:
-                    launchCoverPicker(track.id);
-                    return true;
-                case 7:
-                    removeCover(track.id);
-                    return true;
-                case 8:
-                    toggleDiscordCover(track.coverFile);
-                    return true;
-                default:
-                    return false;
-            }
+            if (item.getItemId() == 1) showRenameTrackDialog(track);
+            else if (item.getItemId() == 2) launchCoverPicker(track.id);
+            else confirmDeleteTrack(track);
+            return true;
         });
         menu.show();
     }
@@ -715,16 +661,13 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         }
     }
 
-    private void showLyricLeadDialog() {
-        final String[] labels = new String[13];
-        for (int i = 0; i < labels.length; i++) labels[i] = (i / 2.0) + " giây";
-        new AlertDialog.Builder(this)
-                .setTitle("Lời còn chậm thì tăng lên")
-                .setSingleChoiceItems(labels, Math.min(12, Lyrics.leadMs(this) / 500), (d, which) -> {
-                    Lyrics.setLeadMs(this, which * 500);
-                    d.dismiss();
-                })
-                .show();
+    private void openSettings() {
+        String id = latestSnap.currentTrackId;
+        Settings.show(this, id, latestSnap.currentTitle, () -> {
+            pendingLyricTrackId = id;
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQ_PICK_LRC);
+        });
     }
 
     /** First picture goes to the chosen track, the rest to the following tracks without a cover. */
@@ -801,35 +744,6 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         }
     }
 
-    private final LinkImport linkImport = new LinkImport(this);
-
-    void onLinkImported() {
-        reloadLibrary(false);
-        refreshSnapshotUI();
-    }
-
-    private Button linkButton() {
-        Button b = new Button(this);
-        b.setText("✨ LINK");
-        b.setTextColor(Color.WHITE);
-        b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{0xFFFF2D75, 0xFF7B2FF7});
-        bg.setCornerRadius(dp(20));
-        b.setBackground(bg);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(92), dp(40));
-        lp.rightMargin = dp(8);
-        b.setLayoutParams(lp);
-        b.setOnTouchListener((v, e) -> {
-            float scale = e.getAction() == android.view.MotionEvent.ACTION_DOWN ? 0.92f : 1f;
-            v.animate().scaleX(scale).scaleY(scale).setDuration(90).start();
-            return false;
-        });
-        b.setOnClickListener(v -> linkImport.ask(dialogContainer(),
-                styledInput("", "Dán link TikTok / YouTube"), selectedPlaylistId));
-        return b;
-    }
-
     private void launchMp3Picker() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -852,12 +766,6 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
                 boolean ok = Lyrics.importFile(this, pendingLyricTrackId, data.getData());
                 Toast.makeText(this, ok ? "Đã thêm lời bài hát" : "File không có mốc thời gian .lrc",
                         Toast.LENGTH_SHORT).show();
-            }
-            return;
-        }
-        if (requestCode == LinkImport.REQ_COVER) {
-            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
-                linkImport.onCoverPicked(data.getData());
             }
             return;
         }
@@ -1151,23 +1059,7 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         cqLp.rightMargin = dp(8);
         coverQuick.setLayoutParams(cqLp);
         coverQuick.setOnClickListener(v -> {
-            final String trackId = latestSnap.currentTrackId;
-            if (trackId.isEmpty()) return;
-            if (latestSnap.currentCoverFile.isEmpty()) {
-                launchCoverPicker(trackId);
-                return;
-            }
-            final String coverFile = latestSnap.currentCoverFile;
-            String discordItem = DiscordCover.isShared(this, coverFile)
-                    ? "Ẩn bìa khỏi Discord" : "Hiện bìa trên Discord";
-            new AlertDialog.Builder(this)
-                    .setTitle("Ảnh bìa")
-                    .setItems(new String[]{"Đổi ảnh bìa", "Gỡ ảnh bìa", discordItem}, (d, which) -> {
-                        if (which == 0) launchCoverPicker(trackId);
-                        else if (which == 1) removeCover(trackId);
-                        else toggleDiscordCover(coverFile);
-                    })
-                    .show();
+            if (!latestSnap.currentTrackId.isEmpty()) launchCoverPicker(latestSnap.currentTrackId);
         });
 
         top.addView(spacer);

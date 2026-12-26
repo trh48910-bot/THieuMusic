@@ -39,6 +39,9 @@ public class PlaybackService extends Service {
     public static final String ACTION_SEEK = "com.monoplay.app.SEEK";
     public static final String ACTION_REFRESH_NOTIF = "com.monoplay.app.REFRESH_NOTIF";
 
+    public static final String ACTION_RANDOM = "com.monoplay.app.RANDOM";
+    public static final String ACTION_SLEEP = "com.monoplay.app.SLEEP";
+
     public static final String EXTRA_PLAYLIST_ID = "playlist_id";
     public static final String EXTRA_TRACK_ID = "track_id";
     public static final String EXTRA_SEEK_MS = "seek_ms";
@@ -186,6 +189,25 @@ public class PlaybackService extends Service {
     private void initMediaSession() {
         mediaSession = new MediaSession(this, "HieuMusicSession");
         mediaSession.setCallback(new MediaSession.Callback() {
+            /** Earbuds: one tap skips to the next song, double tap plays/pauses. */
+            @Override
+            public boolean onMediaButtonEvent(Intent intent) {
+                android.view.KeyEvent key = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+                int code = key == null ? 0 : key.getKeyCode();
+                boolean tap = code == android.view.KeyEvent.KEYCODE_HEADSETHOOK
+                        || code == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                        || code == android.view.KeyEvent.KEYCODE_MEDIA_PLAY
+                        || code == android.view.KeyEvent.KEYCODE_MEDIA_PAUSE;
+                boolean doubleTap = code == android.view.KeyEvent.KEYCODE_MEDIA_NEXT;
+                if (!tap && !doubleTap) return super.onMediaButtonEvent(intent);
+                if (key.getAction() != android.view.KeyEvent.ACTION_DOWN || key.getRepeatCount() > 0) return true;
+                boolean playing = Models.Snapshot.parse(NativeBridge.nativeGetSnapshotJson()).isPlaying;
+                if (!playing) onPlay();
+                else if (doubleTap) onPause();
+                else onSkipToNext();
+                return true;
+            }
+
             @Override
             public void onPlay() {
                 requestFocus();
@@ -247,7 +269,16 @@ public class PlaybackService extends Service {
         NativeBridge.nativeInit(getFilesDir().getAbsolutePath());
         String action = intent != null ? intent.getAction() : null;
 
-        if (ACTION_PLAY_TRACK.equals(action)) {
+        if (ACTION_RANDOM.equals(action)) {
+            ensureForegroundAndNotify();
+            acquireWakeLock();
+            // Give Android a moment to route audio to the headset.
+            discordHandler.postDelayed(this::playRandom, 2000L);
+        } else if (ACTION_SLEEP.equals(action)) {
+            discordHandler.removeCallbacks(sleepTask);
+            int minutes = intent.getIntExtra("minutes", 0);
+            if (minutes > 0) discordHandler.postDelayed(sleepTask, minutes * 60_000L);
+        } else if (ACTION_PLAY_TRACK.equals(action)) {
             String pid = intent.getStringExtra(EXTRA_PLAYLIST_ID);
             String tid = intent.getStringExtra(EXTRA_TRACK_ID);
             if (pid != null && tid != null) {
@@ -295,6 +326,26 @@ public class PlaybackService extends Service {
             return START_NOT_STICKY;
         }
         return START_STICKY;
+    }
+
+    private final Runnable sleepTask = () -> {
+        resumeOnFocusGain = false;
+        NativeBridge.nativePause();
+        releaseWakeLock();
+        updateNotificationAndSession();
+    };
+
+    private void playRandom() {
+        java.util.List<Models.TrackItem> all = Models.TrackItem.parseList(
+                NativeBridge.nativeGetPlaylistTracksJson(Models.ALL_PLAYLIST_ID));
+        if (all.isEmpty()) {
+            handleStop();
+            return;
+        }
+        requestFocus();
+        String id = all.get(new java.util.Random().nextInt(all.size())).id;
+        NativeBridge.nativePlayTrack(Models.ALL_PLAYLIST_ID, id);
+        updateNotificationAndSession();
     }
 
     private void handleStop() {
@@ -427,6 +478,9 @@ public class PlaybackService extends Service {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);
             short[] pcm = new short[PCM_CHUNK_SAMPLES];
 
+            String fadeTrack = "";
+            int fadeDone = 0;
+
             while (serviceRunning) {
                 int n = NativeBridge.nativeReadPcm(pcm);
                 if (n > 0) {
@@ -438,6 +492,14 @@ public class PlaybackService extends Service {
                             } catch (Exception ignored) {
                             }
                         }
+                        String id = Models.Snapshot.parse(NativeBridge.nativeGetSnapshotJson()).currentTrackId;
+                        if (!id.equals(fadeTrack)) {
+                            fadeTrack = id;
+                            fadeDone = 0;
+                        }
+                        int fade = Settings.prefs(this).getBoolean("fade", true) ? currentSampleRate * 2 : 0;
+                        NativeBridge.nativeApplyGain(pcm, n, Settings.volume(this, id), fadeDone, fade);
+                        fadeDone = Math.min(fadeDone + n / 2, 10_000_000);
                         audioTrack.write(pcm, 0, n);
                     }
                 } else if (n == -2) {
