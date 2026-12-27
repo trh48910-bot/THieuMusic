@@ -66,6 +66,8 @@ public final class NativeBridge {
      */
     public static native void nativeApplyGain(short[] pcm, int len, int percent, int done, int fade);
 
+    public static native boolean nativeAutoNext();
+
     public static native int nativeReadPcm(short[] outArray);
 
     public static native String nativeGetSnapshotJson();

@@ -736,6 +736,15 @@ pub extern "system" fn Java_com_monoplay_app_NativeBridge_nativeSampleRate(
     with_engine(|e| Ok(e.playback.last_sample_rate as jint)).unwrap_or(44_100)
 }
 
+/// Skips like a natural end of track, so the repeat mode is respected.
+#[no_mangle]
+pub extern "system" fn Java_com_monoplay_app_NativeBridge_nativeAutoNext(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jni::sys::jboolean {
+    with_engine(|e| e.next_track(true)).unwrap_or(false) as jni::sys::jboolean
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_monoplay_app_NativeBridge_nativeReadPcm(
     env: JNIEnv,

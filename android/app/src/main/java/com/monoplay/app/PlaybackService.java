@@ -90,7 +90,9 @@ public class PlaybackService extends Service {
             String line = snap.isPlaying ? Lyrics.lineAt(this, snap.currentTrackId,
                     snap.currentTitle, snap.durationMs, heardMs + Lyrics.leadMs(this)) : "";
             DiscordBridge.nativeUpdate(
-                    snap.currentTitle.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    (snap.queueLen > 0 && snap.currentIndex >= 0
+                            ? (snap.currentIndex + 1) + "/" + snap.queueLen + " • " + snap.currentTitle
+                            : snap.currentTitle).getBytes(java.nio.charset.StandardCharsets.UTF_8),
                     (snap.isPlaying ? DiscordCover.urlFor(this, snap.currentCoverFile) : "")
                             .getBytes(java.nio.charset.StandardCharsets.UTF_8),
                     (line.isEmpty() ? "Made By THieu" : line)
@@ -480,6 +482,7 @@ public class PlaybackService extends Service {
 
             String fadeTrack = "";
             int fadeDone = 0;
+            long lastMs = 0;
 
             while (serviceRunning) {
                 int n = NativeBridge.nativeReadPcm(pcm);
@@ -492,15 +495,28 @@ public class PlaybackService extends Service {
                             } catch (Exception ignored) {
                             }
                         }
-                        String id = Models.Snapshot.parse(NativeBridge.nativeGetSnapshotJson()).currentTrackId;
+                        Models.Snapshot now = Models.Snapshot.parse(NativeBridge.nativeGetSnapshotJson());
+                        String id = now.currentTrackId;
                         if (!id.equals(fadeTrack)) {
                             fadeTrack = id;
                             fadeDone = 0;
+                            lastMs = 0;
                         }
                         int fade = Settings.prefs(this).getBoolean("fade", true) ? currentSampleRate * 2 : 0;
                         NativeBridge.nativeApplyGain(pcm, n, Settings.volume(this, id), fadeDone, fade);
                         fadeDone = Math.min(fadeDone + n / 2, 10_000_000);
                         audioTrack.write(pcm, 0, n);
+                        // Only when playback crosses the mark, so seeking past it does not skip.
+                        long cut = Settings.prefs(this).getLong("cut_" + id, 0L);
+                        boolean reached = cut > 0 && lastMs < cut && now.positionMs >= cut
+                                && now.positionMs - lastMs < 2000;
+                        lastMs = now.positionMs;
+                        if (reached) {
+                            fadeDone = 0;
+                            lastMs = 0;
+                            if (!NativeBridge.nativeAutoNext()) releaseWakeLock();
+                            updateNotificationAndSession();
+                        }
                     }
                 } else if (n == -2) {
                     // Track automatically advanced in Rust engine -> refresh notification & session.

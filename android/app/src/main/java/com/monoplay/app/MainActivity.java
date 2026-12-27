@@ -605,10 +605,12 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         menu.getMenu().add(0, 1, 0, "Đổi tên nhạc");
         menu.getMenu().add(0, 2, 1, "Đổi ảnh bìa");
         menu.getMenu().add(0, 3, 2, "Xóa nhạc");
+        menu.getMenu().add(0, 4, 3, "Mốc tự qua bài");
         menu.setOnMenuItemClickListener(item -> {
             if (item.getItemId() == 1) showRenameTrackDialog(track);
             else if (item.getItemId() == 2) launchCoverPicker(track.id);
-            else confirmDeleteTrack(track);
+            else if (item.getItemId() == 3) confirmDeleteTrack(track);
+            else showCutDialog(track);
             return true;
         });
         menu.show();
@@ -659,6 +661,43 @@ public class MainActivity extends Activity implements TrackAdapter.Listener {
         } catch (ActivityNotFoundException e) {
             Toast.makeText(this, "Không tìm thấy trình chọn ảnh trên máy", Toast.LENGTH_LONG).show();
         }
+    }
+
+    private void showCutDialog(Models.TrackItem track) {
+        long old = Settings.prefs(this).getLong("cut_" + track.id, 0L) / 1000;
+        EditText input = styledInput(old > 0
+                ? String.format(java.util.Locale.US, "%d:%02d", old / 60, old % 60) : "",
+                "phút:giây, ví dụ 1:47 (để trống = tắt)");
+        LinearLayout wrap = dialogContainer();
+        wrap.addView(input);
+        new AlertDialog.Builder(this)
+                .setTitle("Mốc tự qua bài")
+                .setView(wrap)
+                .setNegativeButton("Hủy", null)
+                .setPositiveButton("Lưu", (d, w) -> saveCut(track, input.getText().toString().trim()))
+                .show();
+    }
+
+    private void saveCut(Models.TrackItem track, String text) {
+        long ms = 0;
+        if (!text.isEmpty()) {
+            if (!text.matches("\\d{1,3}:[0-5]\\d")) {
+                toast("Nhập theo dạng phút:giây, ví dụ 1:47");
+                return;
+            }
+            String[] part = text.split(":");
+            ms = (Long.parseLong(part[0]) * 60 + Long.parseLong(part[1])) * 1000;
+            if (ms == 0 || (track.durationMs > 0 && ms >= track.durationMs)) {
+                toast("Mốc phải lớn hơn 0 và ngắn hơn bài hát");
+                return;
+            }
+        }
+        Settings.prefs(this).edit().putLong("cut_" + track.id, ms).apply();
+        toast(ms > 0 ? "Sẽ qua bài tại " + text : "Đã tắt mốc qua bài");
+    }
+
+    private void toast(String text) {
+        android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_SHORT).show();
     }
 
     private void openSettings() {
